@@ -30,7 +30,7 @@ Installs Igel.
   curl -fsSL https://runepm.com/install.sh | sh -s -- [options]
 
 Options:
-  --version <v>  a release, e.g. 2027.0 or v2027.0.1 (default: the latest)
+  --version <v>  a release, e.g. 2027.0 or v2027.0.0-rc.1 (default: the latest)
   --to <dir>     where to put `igl` (default: ~/.igel/bin)
   -h, --help     this text
 
@@ -55,9 +55,9 @@ done
 # `2027.0`, `v2027.0` and `v2027.0.0` all name release tag `v2027.0.0`.
 if [ "$VERSION" != "latest" ]; then
     v="${VERSION#v}"
-    case "$v" in
-        *[!0-9.]*|.*|*.|*..*|"") die "not a release version: $VERSION (e.g. 2027.0 or 2027.0.1)" ;;
-    esac
+    if ! printf '%s\n' "$v" | grep -Eq '^[0-9]+(\.[0-9]+){0,2}$|^[0-9]+(\.[0-9]+){2}-rc\.[0-9]+$'; then
+        die "not a release version: $VERSION (e.g. 2027.0.0-rc.1 or 2027.0)"
+    fi
     case "$v" in
         *.*.*) ;;
         *.*) v="$v.0" ;;

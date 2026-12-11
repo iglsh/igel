@@ -19,14 +19,9 @@ jobs:
   lint:
     runs-on: [self-hosted, ci]
     steps:
-      - name: Configure Git Credentials for Submodules
-        env:
-          TOKEN: ${{ secrets.RUNIFIED_TOKEN }}
-        run: |
-          git config --global url."https://x-access-token:${TOKEN}@github.com/".insteadOf "https://github.com/"
       - uses: actions/checkout@v4
         with:
-          submodules: true  # hyprlnk/
+          submodules: recursive
           token: ${{ secrets.RUNIFIED_TOKEN || github.token }}
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -50,33 +45,66 @@ jobs:
             name: windows
     runs-on: ${{ matrix.os }}
     steps:
-      - name: Configure Git Credentials for Submodules
-        env:
-          TOKEN: ${{ secrets.RUNIFIED_TOKEN }}
-        run: |
-          git config --global url."https://x-access-token:${TOKEN}@github.com/".insteadOf "https://github.com/"
       - uses: actions/checkout@v4
         with:
-          submodules: true  # hyprlnk/
+          submodules: recursive
+          token: ${{ secrets.RUNIFIED_TOKEN || github.token }}
       - uses: dtolnay/rust-toolchain@stable
+        if: runner.os != 'macOS'
+      # The upstream std source/dependency recipe is versioned together.
+      - uses: dtolnay/rust-toolchain@1.98.1
+        if: runner.os == 'macOS'
+        with:
+          components: rust-src
       - uses: Swatinem/rust-cache@v2
       # .cargo/config.toml links aarch64-apple-darwin with lld.
       - if: runner.os == 'macOS'
         run: brew install lld
       - run: cargo test --workspace
+      - name: URC compiler and native runtime regressions
+        if: runner.os == 'macOS'
+        run: cargo test --manifest-path urc/Cargo.toml --workspace --all-targets
+      - name: Native HTTP ecosystem gate
+        if: runner.os == 'macOS'
+        run: |
+          cargo build -p igel-cli
+          python3 urc/tools/network_smoke.py --igl target/debug/igl --report urc-http-gate.json
+      - name: Upload HTTP compatibility evidence
+        if: always() && runner.os == 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
+          name: urc-http-gate
+          path: urc-http-gate.json
+      - name: Prepare checked upstream std source sysroot
+        if: runner.os == 'macOS'
+        run: |
+          cargo build --manifest-path urc/Cargo.toml --bin urc
+          python3 urc/tools/prepare_upstream_std.py --urc urc/target/debug/urc --output upstream-std
+      - name: Native upstream std and Igel integration gates
+        if: runner.os == 'macOS'
+        run: |
+          python3 urc/tools/upstream_std_smoke.py --urc urc/target/debug/urc --sysroot upstream-std --report urc-upstream-std.json
+          python3 urc/tools/upstream_igel_smoke.py --igl target/debug/igl --urc urc/target/debug/urc --sysroot upstream-std --report urc-upstream-igel.json
+          python3 urc/tools/network_smoke.py --igl target/debug/igl --urc urc/target/debug/urc --sysroot upstream-std --report urc-upstream-http.json
+      - name: Upload upstream std compatibility evidence
+        if: always() && runner.os == 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
+          name: urc-upstream-std-gates
+          path: |
+            upstream-std/build-report.json
+            urc-upstream-std.json
+            urc-upstream-igel.json
+            urc-upstream-http.json
 
   windows:
     # Release binaries are built for Windows: keep the code compiling there.
     runs-on: windows-2022
     steps:
-      - name: Configure Git Credentials for Submodules
-        env:
-          TOKEN: ${{ secrets.RUNIFIED_TOKEN }}
-        run: |
-          git config --global url."https://x-access-token:${TOKEN}@github.com/".insteadOf "https://github.com/"
       - uses: actions/checkout@v4
         with:
-          submodules: true  # hyprlnk/
+          submodules: recursive
+          token: ${{ secrets.RUNIFIED_TOKEN || github.token }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
@@ -128,14 +156,9 @@ jobs:
   msrv:
     runs-on: [self-hosted, ci]
     steps:
-      - name: Configure Git Credentials for Submodules
-        env:
-          TOKEN: ${{ secrets.RUNIFIED_TOKEN }}
-        run: |
-          git config --global url."https://x-access-token:${TOKEN}@github.com/".insteadOf "https://github.com/"
       - uses: actions/checkout@v4
         with:
-          submodules: true  # hyprlnk/
+          submodules: recursive
           token: ${{ secrets.RUNIFIED_TOKEN || github.token }}
       - uses: dtolnay/rust-toolchain@1.89
       - uses: Swatinem/rust-cache@v2
@@ -145,14 +168,10 @@ jobs:
     # Igel builds and tests itself.
     runs-on: [self-hosted, ci]
     steps:
-      - name: Configure Git Credentials for Submodules
-        env:
-          TOKEN: ${{ secrets.RUNIFIED_TOKEN }}
-        run: |
-          git config --global url."https://x-access-token:${TOKEN}@github.com/".insteadOf "https://github.com/"
       - uses: actions/checkout@v4
         with:
-          submodules: true  # hyprlnk/
+          submodules: recursive
+          token: ${{ secrets.RUNIFIED_TOKEN || github.token }}
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release -p igel-cli
@@ -165,14 +184,9 @@ jobs:
     # noisy to gate on; use `igel-bench compare` on a quiet machine for that).
     runs-on: [self-hosted, ci]
     steps:
-      - name: Configure Git Credentials for Submodules
-        env:
-          TOKEN: ${{ secrets.RUNIFIED_TOKEN }}
-        run: |
-          git config --global url."https://x-access-token:${TOKEN}@github.com/".insteadOf "https://github.com/"
       - uses: actions/checkout@v4
         with:
-          submodules: true  # hyprlnk/
+          submodules: recursive
           token: ${{ secrets.RUNIFIED_TOKEN || github.token }}
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2

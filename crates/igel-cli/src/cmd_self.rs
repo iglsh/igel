@@ -442,6 +442,7 @@ mod tests {
         assert_eq!(release_tag("2027.1.2"), "v2027.1.2");
         assert_eq!(release_tag("v2027.0.0"), "v2027.0.0");
         assert_eq!(release_tag("latest"), "latest");
+        assert_eq!(release_tag("2027.0.0-rc.1"), "v2027.0.0-rc.1");
     }
 
     #[test]
