@@ -162,7 +162,7 @@ jobs:
           token: ${{ secrets.RUNIFIED_TOKEN || github.token }}
       - uses: dtolnay/rust-toolchain@1.89
       - uses: Swatinem/rust-cache@v2
-      - run: cargo check --workspace
+      - run: cargo check --locked --workspace
 
   self-host:
     # Igel builds and tests itself.

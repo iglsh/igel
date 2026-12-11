@@ -54,7 +54,7 @@ jobs:
           TARGET_TRIPLE: ${{ matrix.target }}
         run: |
           target/release/igl cross build --builder igl --target "$TARGET_TRIPLE" \
-            --release --locked -p igel-cli --bin igl --target-dir "$RUNNER_TEMP/igel-build"
+            --compiler rustc --release --locked -p igel-cli --bin igl --target-dir "$RUNNER_TEMP/igel-build"
 
       - name: Package
         shell: bash
