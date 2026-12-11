@@ -99,6 +99,9 @@ struct RunArgs {
     /// The cargo binary (default: `cargo` on PATH)
     #[arg(long)]
     cargo: Option<PathBuf>,
+    /// Compiler used by Igel; Cargo continues to use rustc
+    #[arg(long, value_enum, default_value = "rustc")]
+    compiler: tool::Compiler,
     /// Runs of each cheap scenario (default: 5 quick, 15 full)
     #[arg(long)]
     runs: Option<usize>,
@@ -206,7 +209,8 @@ fn run(a: RunArgs) -> Result<()> {
             local.is_file().then_some(local)
         })
     });
-    let igl = tool::Tool::find("igl", igel_bin.as_deref())?;
+    let mut igl = tool::Tool::find("igl", igel_bin.as_deref())?;
+    igl.compiler = a.compiler;
     let cargo = tool::Tool::find("cargo", a.cargo.as_deref())?;
     let tools = vec![igl, cargo];
 
@@ -300,7 +304,12 @@ fn run(a: RunArgs) -> Result<()> {
         ),
         measurements: Vec::new(),
     };
-    eprintln!("igel-bench: {} vs {}", tools[0].version, tools[1].version);
+    eprintln!(
+        "igel-bench: {} (compiler {}) vs {}",
+        tools[0].version,
+        a.compiler.name(),
+        tools[1].version
+    );
     eprintln!(
         "  {} workload(s) × {} scenario(s); results in {}",
         workloads.len(),
@@ -338,6 +347,17 @@ fn run(a: RunArgs) -> Result<()> {
         "\nWrote {}/results.json, report.md and report.html",
         out.display()
     );
+    let failed = results
+        .measurements
+        .iter()
+        .filter(|m| m.failures > 0 || m.summary.n == 0)
+        .count();
+    if failed > 0 {
+        bail!(
+            "{failed} benchmark measurement(s) failed; reports saved in {}",
+            out.display()
+        );
+    }
     Ok(())
 }
 
@@ -453,4 +473,32 @@ fn timestamp() -> String {
         rest / 3600,
         (rest % 3600) / 60
     )
+}
+
+#[cfg(test)]
+mod cli_tests {
+    use super::*;
+    #[test]
+    fn compiler_flag_defaults_to_rustc_and_accepts_urc() {
+        for (args, expected) in [
+            (vec!["igel-bench", "run"], tool::Compiler::Rustc),
+            (
+                vec![
+                    "igel-bench",
+                    "run",
+                    "--suite",
+                    "full",
+                    "--compiler",
+                    "urc",
+                ],
+                tool::Compiler::URC,
+            ),
+        ] {
+            let Command::Run(run) = Cli::try_parse_from(args).unwrap().command else {
+                panic!("expected run");
+            };
+            assert_eq!(run.compiler, expected);
+        }
+        assert!(Cli::try_parse_from(["igel-bench", "run", "--compiler", "invalid"]).is_err());
+    }
 }

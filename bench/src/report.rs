@@ -6,6 +6,9 @@ use crate::results::{Measurement, Results};
 use crate::stats::{self, Summary};
 
 fn value(m: &Measurement) -> String {
+    if m.failures > 0 {
+        return "failed".into();
+    }
     if m.summary.n == 0 {
         return if m.failures > 0 {
             "failed".into()
@@ -27,6 +30,9 @@ fn spread(m: &Measurement) -> String {
 }
 
 fn verdict(igl: &Measurement, cargo: &Measurement) -> Option<(f64, String)> {
+    if igl.failures > 0 || cargo.failures > 0 {
+        return None;
+    }
     let c = stats::compare(&igl.summary, &cargo.summary)?;
     let text = if c.within_noise && igl.unit != "bytes" {
         "about the same (within noise)".to_string()
@@ -200,6 +206,9 @@ fn environment_lines(results: &Results) -> Vec<String> {
     let mut lines = Vec::new();
     for t in &m.tools {
         lines.push(format!("- {}: `{}`", t.name, t.version));
+        if t.is_igel() {
+            lines.push(format!("- Igel compiler: `{}`", t.compiler.name()));
+        }
     }
     lines.push(format!("- rustc: `{}`", m.rustc));
     lines.push(format!(

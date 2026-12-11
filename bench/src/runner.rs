@@ -94,7 +94,7 @@ fn measure_scenario(ctxs: &[Ctx], w: &Workload, s: &Scenario, cfg: &Config) -> V
             Acc {
                 samples: Vec::new(),
                 values: Vec::new(),
-                failures: 0,
+                failures: usize::from(prepared.is_err()),
                 note: prepared.as_ref().err().map(|e| format!("{e:#}")),
                 project_bytes: None,
                 broken: prepared.is_err(),
@@ -114,6 +114,7 @@ fn measure_scenario(ctxs: &[Ctx], w: &Workload, s: &Scenario, cfg: &Config) -> V
                 continue;
             }
             if let Err(e) = (s.before)(ctx, w, i) {
+                acc.failures += 1;
                 acc.note = Some(format!("{e:#}"));
                 acc.broken = true;
                 continue;
@@ -130,6 +131,7 @@ fn measure_scenario(ctxs: &[Ctx], w: &Workload, s: &Scenario, cfg: &Config) -> V
             let outcome = match measure::run(&mut ctx.tool.command(ctx, s.args), cfg.timeout) {
                 Ok(o) => o,
                 Err(e) => {
+                    acc.failures += 1;
                     acc.note = Some(format!("{e:#}"));
                     acc.broken = true;
                     continue;
@@ -138,15 +140,18 @@ fn measure_scenario(ctxs: &[Ctx], w: &Workload, s: &Scenario, cfg: &Config) -> V
             if cfg.live {
                 eprint!(" {:>10}", stats::seconds(outcome.sample.wall));
             }
-            if i < warmup {
-                continue;
-            }
             if !outcome.sample.ok {
                 acc.failures += 1;
                 acc.note = Some(tail(&outcome.output, 15));
                 if cfg.verbose {
                     eprintln!("\n{}", outcome.output);
                 }
+                if i < warmup {
+                    acc.broken = true;
+                }
+                continue;
+            }
+            if i < warmup {
                 continue;
             }
             acc.samples.push(outcome.sample);
@@ -195,6 +200,7 @@ fn measure_scenario(ctxs: &[Ctx], w: &Workload, s: &Scenario, cfg: &Config) -> V
 fn print_line(results: &Results, workload: &str, s: &Scenario) {
     let get = |tool: &str| results.find(workload, s.id, tool);
     let show = |m: Option<&Measurement>| match m {
+        Some(m) if m.failures > 0 => "failed".to_string(),
         Some(m) if m.summary.n > 0 => match m.unit.as_str() {
             "bytes" => stats::bytes(m.summary.median),
             _ => stats::seconds(m.summary.median),
@@ -205,18 +211,29 @@ fn print_line(results: &Results, workload: &str, s: &Scenario) {
     };
     let (igl, cargo) = (get("igl"), get("cargo"));
     let verdict = match (igl, cargo) {
-        (Some(r), Some(c)) => match stats::compare(&r.summary, &c.summary) {
-            Some(cmp) if r.unit == "bytes" => {
-                format!("{:.1}× the disk", 1.0 / cmp.speedup)
+        (Some(r), Some(c)) if r.failures == 0 && c.failures == 0 => {
+            match stats::compare(&r.summary, &c.summary) {
+                Some(cmp) if r.unit == "bytes" => {
+                    format!("{:.1}× the disk", 1.0 / cmp.speedup)
+                }
+                Some(cmp) if cmp.within_noise => "about the same (within noise)".to_string(),
+                Some(cmp) => stats::describe(cmp.speedup),
+                None => String::new(),
             }
-            Some(cmp) if cmp.within_noise => "about the same (within noise)".to_string(),
-            Some(cmp) => stats::describe(cmp.speedup),
-            None => String::new(),
-        },
+        }
         _ => String::new(),
     };
     eprintln!(
-        "  ✓ {:<16} igl {:>11}   cargo {:>11}   {verdict}",
+        "  {} {:<16} igl {:>11}   cargo {:>11}   {verdict}",
+        if [igl, cargo]
+            .into_iter()
+            .flatten()
+            .any(|m| m.failures > 0 || m.summary.n == 0)
+        {
+            "✗"
+        } else {
+            "✓"
+        },
         s.id,
         show(igl),
         show(cargo)
@@ -233,4 +250,43 @@ fn print_line(results: &Results, workload: &str, s: &Scenario) {
 fn tail(text: &str, lines: usize) -> String {
     let all: Vec<&str> = text.lines().collect();
     all[all.len().saturating_sub(lines)..].join("\n")
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::tool::Compiler;
+
+    #[test]
+    fn setup_and_warmup_failures_cannot_produce_successful_measurements() {
+        let w = crate::workload::builtin().remove(0);
+        let tool = Tool {
+            name: "cargo".into(),
+            bin: "/usr/bin/false".into(),
+            version: "test".into(),
+            compiler: Compiler::Rustc,
+        };
+        let ctx = Ctx {
+            tool: &tool,
+            dir: std::env::temp_dir(),
+            home: std::env::temp_dir(),
+        };
+        let cfg = Config {
+            runs_heavy: 1,
+            runs_light: 2,
+            warmup: 1,
+            timeout: Duration::from_secs(5),
+            work: std::env::temp_dir(),
+            verbose: false,
+            live: false,
+        };
+        let scenarios = crate::scenario::all();
+        for name in ["startup", "noop-build"] {
+            let scenario = scenarios.iter().find(|s| s.id == name).unwrap();
+            let found = measure_scenario(std::slice::from_ref(&ctx), &w, scenario, &cfg);
+            assert_eq!(found[0].failures, 1, "{name}");
+            assert_eq!(found[0].summary.n, 0, "{name}");
+            assert!(found[0].note.is_some(), "{name}");
+        }
+    }
 }

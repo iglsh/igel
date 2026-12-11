@@ -5,11 +5,30 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, clap::ValueEnum, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Compiler {
+    #[default]
+    Rustc,
+    URC,
+}
+
+impl Compiler {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Rustc => "rustc",
+            Self::URC => "urc",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Tool {
     pub name: String,
     pub bin: PathBuf,
     pub version: String,
+    #[serde(default)]
+    pub compiler: Compiler,
 }
 
 pub struct Ctx<'a> {
@@ -28,6 +47,7 @@ const SCRUB: &[&str] = &[
     "CARGO_INCREMENTAL",
     "RUSTFLAGS",
     "CARGO_ENCODED_RUSTFLAGS",
+    "URC",
 ];
 
 impl Tool {
@@ -54,6 +74,7 @@ impl Tool {
             name: name.to_string(),
             bin,
             version: String::from_utf8_lossy(&out.stdout).trim().to_string(),
+            compiler: Compiler::Rustc,
         })
     }
 
@@ -76,7 +97,8 @@ impl Tool {
             .env("CARGO_TERM_COLOR", "never")
             .env("CARGO_TERM_PROGRESS_WHEN", "never");
         if self.is_igel() {
-            c.env("IGEL_HOME", &ctx.home);
+            c.env("IGEL_HOME", &ctx.home)
+                .env("IGEL_BUILD_COMPILER", self.compiler.name());
         }
         c
     }
@@ -141,4 +163,52 @@ pub fn which(name: &str) -> Option<PathBuf> {
     std::env::split_paths(&path)
         .map(|d| d.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)))
         .find(|p| p.is_file())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compiler_selection_applies_only_to_igel_and_keeps_command_arguments() {
+        for name in ["igl", "cargo"] {
+            for compiler in [Compiler::Rustc, Compiler::URC] {
+                let tool = Tool {
+                    name: name.into(),
+                    bin: "unused".into(),
+                    version: "test".into(),
+                    compiler,
+                };
+                let ctx = Ctx {
+                    tool: &tool,
+                    dir: "project".into(),
+                    home: "cache".into(),
+                };
+                for args in [
+                    &["build", "--release"][..],
+                    &["test", "--no-run"],
+                    &["metadata"],
+                    &["--version"],
+                ] {
+                    let command = tool.command(&ctx, args);
+                    assert_eq!(command.get_args().collect::<Vec<_>>(), args);
+                    let selected = command
+                        .get_envs()
+                        .find(|(key, _)| *key == "IGEL_BUILD_COMPILER")
+                        .and_then(|(_, value)| value);
+                    assert_eq!(
+                        selected,
+                        (name == "igl").then(|| std::ffi::OsStr::new(compiler.name()))
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn old_results_without_compiler_selection_still_load() {
+        let tool: Tool =
+            serde_json::from_str(r#"{"name":"igl","bin":"igl","version":"old"}"#).unwrap();
+        assert_eq!(tool.compiler, Compiler::Rustc);
+    }
 }

@@ -4,6 +4,7 @@ target/
 
 # igel-bench output
 igel-bench-results/
+bench/results/
 
 
 # Pre-rename local caches
@@ -13,3 +14,6 @@ igel-bench-results/
 # Stray compiler output
 /*.rlib
 /*.rmeta
+
+# macOS Finder metadata
+.DS_Store
