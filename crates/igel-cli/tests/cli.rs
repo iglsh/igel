@@ -4370,7 +4370,8 @@ fn stamp(event: &str) {{
     let path = std::env::var("IGEL_T_STAMPS").unwrap();
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
     let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap();
-    writeln!(f, "{name} {{event}} {{now}}").unwrap();
+    let record = format!("{name} {{event}} {{now}}\n");
+    f.write_all(record.as_bytes()).unwrap();
 }}
 fn main() {{
     stamp("start");
