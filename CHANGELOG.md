@@ -6,7 +6,7 @@ All notable changes to Igel are recorded here. The format follows
 Igel uses `YEAR.MINOR.PATCH` for stable versions. Release candidates append
 `-rc.N` and are selected explicitly in the installer.
 
-## [2027.0.0-rc.1] - Unreleased
+## [2027.1.0-rc.1] - Unreleased
 
 The first test release for the 2027 line, against the 0.1.0 preview.
 

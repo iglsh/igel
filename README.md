@@ -145,9 +145,9 @@ See the full [Compatibility Reference](docs/compatibility.md) for detailed platf
 
 ## Project Status
 
-**Igel 2027.0.0-rc.1** is the first test release for the 2027 line. Select it
-explicitly with `--version 2027.0.0-rc.1` in the shell installer or
-`-Version 2027.0.0-rc.1` in PowerShell. See the [Changelog](CHANGELOG.md)
+**Igel 2027.1.0-rc.1** is the first test release for the 2027 line. Select it
+explicitly with `--version 2027.1.0-rc.1` in the shell installer or
+`-Version 2027.1.0-rc.1` in PowerShell. See the [Changelog](CHANGELOG.md)
 for changes and known limitations and the [Roadmap](ROADMAP.md) for what follows.
 
 ## License

@@ -104,7 +104,7 @@ switch -Regex ($rawArch) {
 if ($Version -ne "latest") {
     $v = $Version.TrimStart('v')
     if ($v -notmatch '^\d+(\.\d+){0,2}$|^\d+(\.\d+){2}-rc\.\d+$') {
-        Die "not a release version: $Version (e.g. 2027.0.0-rc.1 or 2027.0)"
+        Die "not a release version: $Version (e.g. 2027.1.0-rc.1 or 2027.0)"
     }
     $parts = @($v.Split('.'))
     while ($parts.Count -lt 3) { $parts += "0" }

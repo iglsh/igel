@@ -387,7 +387,7 @@ mod tests {
     fn logo_shares_rows_with_categories_when_it_fits() {
         let text: Vec<_> = [
             "",
-            "igl 2027.0.0-rc.1  fast Rust builds, one shared build cache",
+            "igl 2027.1.0-rc.1  fast Rust builds, one shared build cache",
             "",
             "Usage  igl <command> [options]",
             "",

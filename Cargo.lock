@@ -852,7 +852,7 @@ dependencies = [
 
 [[package]]
 name = "igel-bench"
-version = "2027.0.0-rc.1"
+version = "2027.1.0-rc.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -865,7 +865,7 @@ dependencies = [
 
 [[package]]
 name = "igel-cas"
-version = "2027.0.0-rc.1"
+version = "2027.1.0-rc.1"
 dependencies = [
  "blake3",
  "filetime",
@@ -887,7 +887,7 @@ dependencies = [
 
 [[package]]
 name = "igel-cli"
-version = "2027.0.0-rc.1"
+version = "2027.1.0-rc.1"
 dependencies = [
  "anyhow",
  "blake3",
@@ -931,7 +931,7 @@ dependencies = [
 
 [[package]]
 name = "igel-common"
-version = "2027.0.0-rc.1"
+version = "2027.1.0-rc.1"
 dependencies = [
  "blake3",
  "dunce",
@@ -950,7 +950,7 @@ dependencies = [
 
 [[package]]
 name = "igel-compiler"
-version = "2027.0.0-rc.1"
+version = "2027.1.0-rc.1"
 dependencies = [
  "igel-common",
  "libc",
@@ -962,7 +962,7 @@ dependencies = [
 
 [[package]]
 name = "igel-fingerprint"
-version = "2027.0.0-rc.1"
+version = "2027.1.0-rc.1"
 dependencies = [
  "igel-common",
  "rayon",
@@ -975,7 +975,7 @@ dependencies = [
 
 [[package]]
 name = "igel-graph"
-version = "2027.0.0-rc.1"
+version = "2027.1.0-rc.1"
 dependencies = [
  "igel-common",
  "semver",
@@ -983,7 +983,7 @@ dependencies = [
 
 [[package]]
 name = "igel-manifest"
-version = "2027.0.0-rc.1"
+version = "2027.1.0-rc.1"
 dependencies = [
  "glob",
  "igel-common",
@@ -996,7 +996,7 @@ dependencies = [
 
 [[package]]
 name = "igel-registry"
-version = "2027.0.0-rc.1"
+version = "2027.1.0-rc.1"
 dependencies = [
  "bincode",
  "blake3",
@@ -1016,7 +1016,7 @@ dependencies = [
 
 [[package]]
 name = "igel-resolver"
-version = "2027.0.0-rc.1"
+version = "2027.1.0-rc.1"
 dependencies = [
  "bincode",
  "cfg-expr",
@@ -1035,7 +1035,7 @@ dependencies = [
 
 [[package]]
 name = "igel-scheduler"
-version = "2027.0.0-rc.1"
+version = "2027.1.0-rc.1"
 dependencies = [
  "console",
  "crossbeam-channel",

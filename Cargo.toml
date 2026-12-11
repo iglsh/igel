@@ -21,7 +21,7 @@ members = [
 exclude = ["rustc-runified", "hyprcross", "urc"]
 
 [workspace.package]
-version = "2027.0.0-rc.1"
+version = "2027.1.0-rc.1"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 rust-version = "1.89"
