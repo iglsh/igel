@@ -5,6 +5,6 @@
 	path = hyprcross
 	url = git@github.com:runepm/hyprcross.git
 	branch = main
-[submodule "hyprc"]
-	path = hyprc
+[submodule "urc"]
+	path = urc
 	url = git@github.com:runepm/hyprc.git
