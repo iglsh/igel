@@ -75,7 +75,7 @@ igel-bench run --project path/to/your/project
 
 ### Everything in a Single Binary
 
-No need to juggle a dozen external Cargo plugins. Igel includes built-in commands for cross-compilation (`igl cross`, `igl build --cross <target>`: on this machine when it can, in a warm container when it can't), `outdated`, `upgrade`, `unused`, `watch`, single-file `script` runners with embedded dependencies, `explain` (root-cause cache invalidation analysis), `doctor` (diagnostic recommendations), interactive timelines, dependency graphs, `install`, `publish`, and `vendor` — while maintaining full compatibility with all existing `cargo-*` subcommands.
+No need to juggle a dozen external Cargo plugins. Igel includes built-in commands for cross-compilation (`igl cross`, `igl build --cross <target>`: direct native builds with target SDKs), `outdated`, `upgrade`, `unused`, `watch`, single-file `script` runners with embedded dependencies, `explain` (root-cause cache invalidation analysis), `doctor` (diagnostic recommendations), interactive timelines, dependency graphs, `install`, `publish`, and `vendor`.
 
 ## Installation
 
@@ -145,7 +145,10 @@ See the full [Compatibility Reference](docs/compatibility.md) for detailed platf
 
 ## Project Status
 
-**Igel 2027.0** is the first stable release line, tested against hundreds of real-world crates and validated across Linux, macOS, and Windows. Check out the [Roadmap](ROADMAP.md) and [Changelog](CHANGELOG.md) to see where we're headed.
+**Igel 2027.0.0-rc.1** is the first test release for the 2027 line. Select it
+explicitly with `--version 2027.0.0-rc.1` in the shell installer or
+`-Version 2027.0.0-rc.1` in PowerShell. See the [Changelog](CHANGELOG.md)
+for changes and known limitations and the [Roadmap](ROADMAP.md) for what follows.
 
 ## License
 
