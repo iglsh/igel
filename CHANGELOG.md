@@ -238,7 +238,8 @@ The first test release for the 2027 line, against the 0.1.0 preview.
 ### Changed
 
 - The help command uses an ASCII hedgehog drawn from the Igel logo, with
-  distinct eye and nose marks in monochrome terminals.
+  distinct eye and nose marks in monochrome terminals. On wide terminals,
+  it sits beside the command categories.
 - CI checks URC and upstream standard library compatibility. Release packaging
   includes the changelog and checksums, requires the requested target artifact,
   and publishes tags ending in a prerelease suffix as prereleases.

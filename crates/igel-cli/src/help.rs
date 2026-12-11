@@ -255,16 +255,16 @@ fn overview(all: bool) {
         "igl".bold(),
         "<command> [options]".dimmed()
     );
-    add_heading(&mut page, &heading, &usage);
+    let mut lines = vec![String::new(), heading, String::new(), usage];
     for (title, names) in &sections {
-        page.blank();
-        page.line(title.bold().to_string());
+        lines.push(String::new());
+        lines.push(title.bold().to_string());
         for name in names {
             if cmd.find_subcommand(name).is_none() {
                 continue;
             }
             let (styled, w) = label(name);
-            page.line(format!(
+            lines.push(format!(
                 "  {styled}{:pad$}{}",
                 "",
                 about(name),
@@ -272,76 +272,73 @@ fn overview(all: bool) {
             ));
         }
     }
-    page.blank();
-    page.line("Options".bold().to_string());
+    lines.push(String::new());
+    lines.push("Options".bold().to_string());
     for (flag, what) in [
         ("-h, --help", "Help for igl, or for a command"),
         ("-V, --version", "Print the version"),
         ("--color <when>", "auto, always or never"),
         ("--config <key=value>", "Change a setting for this run"),
     ] {
-        page.line(format!(
+        lines.push(format!(
             "  {}{:pad$}{what}",
             flag,
             "",
             pad = 24 - flag.len()
         ));
     }
-    page.blank();
-    page.line(format!(
+    lines.push(String::new());
+    lines.push(format!(
         "{}  {}",
         "igl help <command>".bold(),
         "options and examples for one command".dimmed()
     ));
     if !all {
-        page.line(format!(
+        lines.push(format!(
             "{}      {}",
             "igl help --all".bold(),
             format!("all {total} commands").dimmed()
         ));
     }
+    // Help and the pager both write to stdout.
+    let terminal_width = console::Term::stdout()
+        .size_checked()
+        .map_or_else(ui::term_width, |(_, width)| usize::from(width));
+    for line in place_logo(lines, terminal_width) {
+        page.line(line);
+    }
     page.show();
 }
 
-fn add_heading(page: &mut Page, heading: &str, usage: &str) {
-    // Help goes to stdout, as does the pager. Leave room for its right edge.
-    let width = console::Term::stdout()
-        .size_checked()
-        .map(|(_, width)| usize::from(width))
-        .unwrap_or_else(ui::term_width);
-    for line in heading_lines(heading, usage, width) {
-        page.line(line);
-    }
-}
-
-fn heading_lines(heading: &str, usage: &str, width: usize) -> Vec<String> {
+fn place_logo(mut lines: Vec<String>, width: usize) -> Vec<String> {
     const MARGIN: usize = 4;
     const GAP: usize = 6;
     let width = width.min(120);
-    let left_width = ui::width_of(heading).max(ui::width_of(usage));
-    let mut lines = vec![String::new()];
+    let artwork: Vec<_> = logo::lines().collect();
+    let left_width = lines
+        .iter()
+        .take(artwork.len() + 1)
+        .map(|line| ui::width_of(line))
+        .max()
+        .unwrap_or_default();
     if left_width + GAP + logo::WIDTH + MARGIN <= width {
         let logo_start = width - MARGIN - logo::WIDTH;
-        for (row, logo) in logo::lines().enumerate() {
-            let left = match row {
-                2 => heading,
-                4 => usage,
-                _ => "",
-            };
-            let gap = logo_start - ui::width_of(left);
-            lines.push(format!("{left}{:gap$}{logo}", ""));
+        if lines.len() < artwork.len() + 1 {
+            lines.resize(artwork.len() + 1, String::new());
         }
-    } else {
-        lines.extend([heading.to_owned(), String::new(), usage.to_owned()]);
-        if logo::WIDTH + 2 * MARGIN <= width {
-            lines.push(String::new());
-            let indent = (width - logo::WIDTH) / 2;
-            for logo in logo::lines() {
-                lines.push(format!("{:indent$}{logo}", ""));
-            }
+        for (line, art) in lines.iter_mut().skip(1).zip(artwork) {
+            let gap = logo_start - ui::width_of(line);
+            line.push_str(&format!("{:gap$}{art}", ""));
         }
+    } else if logo::WIDTH + 2 * MARGIN <= width {
+        lines.push(String::new());
+        let indent = (width - logo::WIDTH) / 2;
+        lines.extend(
+            artwork
+                .into_iter()
+                .map(|art| format!("{:indent$}{art}", "")),
+        );
     }
-    lines.push(String::new());
     lines
 }
 
@@ -387,26 +384,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn heading_keeps_logo_inside_terminal_with_padding() {
-        let heading = "igl 2027.0.0  fast Rust builds, one shared build cache";
-        let usage = "Usage  igl <command> [options]";
-        for width in [36, 40, 68, 80, 92, 100, 120, 160] {
-            let lines = heading_lines(heading, usage, width);
-            assert!(lines.first().unwrap().is_empty());
-            assert!(lines.last().unwrap().is_empty());
-            for line in lines
-                .iter()
-                .filter(|line| !line.is_empty() && !line.contains(heading) && !line.contains(usage))
-            {
-                assert!(line.starts_with("    "), "left padding at {width}");
-                assert!(
-                    ui::width_of(line) <= width.min(120) - 4,
-                    "logo clips at width {width}: {line:?}"
-                );
-            }
+    fn logo_shares_rows_with_categories_when_it_fits() {
+        let text: Vec<_> = [
+            "",
+            "igl 2027.0.0-rc.1  fast Rust builds, one shared build cache",
+            "",
+            "Usage  igl <command> [options]",
+            "",
+            "Build",
+            "  build, b     Compile the package and its dependencies",
+            "",
+            "Dependencies",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+        for width in [110, 120, 160] {
+            let lines = place_logo(text.clone(), width);
+            assert!(lines[5].starts_with("Build"));
+            assert!(lines[5].contains('#'), "art should share the category row");
+            assert!(
+                lines
+                    .iter()
+                    .all(|line| ui::width_of(line) <= width.min(120) - 4)
+            );
         }
-        let lines = heading_lines(heading, usage, 32);
-        assert_eq!(lines.len(), 5, "omit logo when margins cannot fit");
+        let narrow = place_logo(text.clone(), 80);
+        assert_eq!(&narrow[..text.len()], text.as_slice());
+        assert!(narrow[text.len()..].iter().any(|line| line.contains('#')));
+        assert_eq!(place_logo(text.clone(), 32), text);
     }
 
     #[test]
