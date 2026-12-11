@@ -144,11 +144,26 @@ pub fn run_with(args: TestArgs, mode: Mode, instrument: Option<&Instrument>) -> 
         },
     )?;
     if let Some(i) = instrument {
+        let tc = igel_common::toolchain::global();
+        let target = igel_common::toolchain::TargetInfo::query(tc, sess.target.as_deref(), &[]);
+        let coverage_linker = igel_common::toolchain::linker(&sess.ws.cargo_config, &target);
         let ids: Vec<NodeId> = plan.graph.nodes().iter().map(|n| n.id).collect();
         for id in ids {
             let unit = &mut plan.graph.node_mut(id).unit;
             if unit.ext.member && !unit.ext.for_host && !unit.is_build_script {
                 unit.ext.rustflags.extend(i.rustflags.iter().cloned());
+                // Mach-O coverage records depend on retaining LLVM's profiling data.
+                if target.name.contains("-apple-")
+                    && unit
+                        .ext
+                        .linker
+                        .as_deref()
+                        .is_some_and(igel_common::linker::is_embedded)
+                {
+                    unit.ext.linker = coverage_linker
+                        .as_ref()
+                        .map(|p| p.to_string_lossy().into_owned());
+                }
             }
         }
     }
