@@ -2696,7 +2696,7 @@ pub fn plan(ws: &Workspace, req: &Request) -> Result<Plan> {
                     .or_else(|| node.build_aliases.get(dep))
                     .cloned()
                     .unwrap_or_default();
-                (alias, graph.node(*dep).unit.metadata_hash())
+                (alias, graph.node(*dep).unit.full_metadata_hash())
             })
             .collect();
         dependencies.sort();

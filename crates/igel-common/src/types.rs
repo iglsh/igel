@@ -490,6 +490,15 @@ impl CompilationUnit {
     }
 
     pub fn metadata_hash(&self) -> String {
+        self.metadata_hash_for(self.check_only)
+    }
+
+    /// Full-build identity for context shared between builds and their check-only equivalents.
+    pub fn full_metadata_hash(&self) -> String {
+        self.metadata_hash_for(false)
+    }
+
+    fn metadata_hash_for(&self, check_only: bool) -> String {
         use crate::hash::HashBuilder;
         let mut hb = HashBuilder::new();
         hb.update(b"unit-metadata-v2\0");
@@ -514,7 +523,7 @@ impl CompilationUnit {
         } else {
             b"target"
         });
-        hb.update(if self.check_only { b"check" } else { b"full" });
+        hb.update(if check_only { b"check" } else { b"full" });
         if let Some(backend) = &self.ext.compiler_backend {
             hb.update(b"\0compiler=");
             hb.update(backend.as_bytes());
