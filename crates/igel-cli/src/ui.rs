@@ -21,7 +21,11 @@ fn quiet() -> bool {
 static MULTI_PROGRESS: OnceLock<MultiProgress> = OnceLock::new();
 
 pub fn multi_progress() -> MultiProgress {
-    MULTI_PROGRESS.get_or_init(MultiProgress::new).clone()
+    MULTI_PROGRESS
+        .get_or_init(|| {
+            MultiProgress::with_draw_target(indicatif::ProgressDrawTarget::stderr_with_hz(30))
+        })
+        .clone()
 }
 
 static OUTPUT: Mutex<()> = Mutex::new(());
@@ -150,8 +154,8 @@ where
     }
 }
 
-/// Without 24-bit colour, the logo's warm quill colour uses its closest 256-colour neighbour.
-fn truecolor() -> bool {
+/// Whether the terminal advertises 24-bit color.
+pub(crate) fn truecolor() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
         std::env::var("COLORTERM").is_ok_and(|v| v.contains("truecolor") || v.contains("24bit"))

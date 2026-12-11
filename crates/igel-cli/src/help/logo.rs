@@ -1,83 +1,69 @@
-//! A terminal-sized rendering sampled from assets/logo.png.
-//! Two pixels share each cell; spaces keep the terminal's own background.
+//! An ASCII rendering of assets/logo.png, with its quills, face, eye and nose.
 
 use colored::{Color, Colorize};
 
-pub(super) const WIDTH: usize = 28;
-const PIXELS: [&str; 24] = [
-    "             oooo           ",
-    "        ooo   qqqoo         ",
-    "      ooqqqooooqqqoo        ",
-    "       oqqqqqqoqqqqoo       ",
-    "       ooqqqqqqqqqqqo o     ",
-    "      ooooqqqqqqqqqqqooo    ",
-    "    oqqqqqqqqqqqqqqqqoqqo   ",
-    "  ooqqqqqqqqqqqqqqqqqqqqo   ",
-    "  oooqqqqqqqqqqqqqqqqqqqo   ",
-    "    ooqqqqqqqqqooqqooqqqo   ",
-    "   ooqqqqqqqqqqqoffffoqqo   ",
-    "  oqqqqqqqqqqqqqoqffffoqo   ",
-    " oqqqqqqqqqqqqqqoofffffoo   ",
-    "oqqqqqqqqqqqqqqoqqfffqffo   ",
-    "oooooqqqqqqqqqqqqfffqoqfqo  ",
-    "   oqqqqqqqqqqqoqffffqfffqoo",
-    "  oqqqqqqqqqqooqffffffffffoo",
-    "  oqqqqqqqooqffffffffffffqo ",
-    " oqqoqqqoqfffffffffffffqoo  ",
-    " ooooqqoqfffffffffffqooo    ",
-    "    oqqqffffffffffffo       ",
-    "     ooffffqqqqfffffo       ",
-    "      offfo    offffq       ",
-    "      ooqoo     oqqqo       ",
+pub(super) const WIDTH: usize = 38;
+const LOGO: [&str; 16] = [
+    "                  @@@@@",
+    "         @@@@@@@@ @####@@",
+    "         @@########@@#######@",
+    "          @@@###############@ @@",
+    "    @@@######################@##@",
+    "   @@@###########################@",
+    "      @@@############@....@@@####@",
+    "   @@#################@.......@##@",
+    " @#####################@.......@@",
+    "@@@@@@@##############@......oo...@",
+    "    @###############@@.............OOO",
+    "   @##########@@@@.................@",
+    "  @#@@@####@@..................@@@",
+    "      @##@.................@@",
+    "       @@.....@@@@@@@......@",
+    "         @@@@@@      @@@@@@@",
 ];
 
-fn color(pixel: u8) -> Color {
-    match pixel {
-        b'f' => Color::TrueColor {
-            r: 255,
-            g: 239,
-            b: 213,
-        },
-        b'q' => Color::TrueColor {
-            r: 215,
-            g: 154,
-            b: 98,
-        },
-        _ => Color::TrueColor {
-            r: 49,
-            g: 32,
-            b: 28,
-        },
+fn color(glyph: char) -> Color {
+    let (rgb, fallback) = match glyph {
+        '#' => ((160, 102, 59), Color::Yellow),
+        '.' => ((255, 239, 213), Color::BrightWhite),
+        'o' | 'O' => ((176, 113, 88), Color::BrightRed),
+        _ => ((129, 83, 67), Color::BrightBlack),
+    };
+    if crate::ui::truecolor() {
+        let (r, g, b) = rgb;
+        Color::TrueColor { r, g, b }
+    } else {
+        fallback
     }
 }
 
-pub(super) fn lines() -> Vec<String> {
-    PIXELS
-        .chunks_exact(2)
-        .map(|pair| {
-            pair[0]
-                .bytes()
-                .zip(pair[1].bytes())
-                .map(|(top, bottom)| {
-                    if !crate::ui::colors() {
-                        // Keep the face and eye distinct when colour is disabled.
-                        let ink = |p| p != b' ' && p != b'f';
-                        return match (ink(top), ink(bottom)) {
-                            (false, false) => " ",
-                            (true, false) => "▀",
-                            (false, true) => "▄",
-                            (true, true) => "█",
-                        }
-                        .to_owned();
-                    }
-                    match (top, bottom) {
-                        (b' ', b' ') => " ".to_owned(),
-                        (b' ', bottom) => "▄".color(color(bottom)).to_string(),
-                        (top, b' ') => "▀".color(color(top)).to_string(),
-                        (top, bottom) => "▀".color(color(top)).on_color(color(bottom)).to_string(),
-                    }
-                })
-                .collect()
-        })
-        .collect()
+pub(super) fn lines() -> impl Iterator<Item = String> {
+    LOGO.into_iter().map(|row| {
+        if !crate::ui::colors() {
+            return row.to_owned();
+        }
+        let mut line = String::new();
+        for run in row.as_bytes().chunk_by(|a, b| a == b) {
+            let text = std::str::from_utf8(run).expect("ASCII logo");
+            if run[0] == b' ' {
+                line.push_str(text);
+            } else {
+                line.push_str(&text.color(color(char::from(run[0]))).to_string());
+            }
+        }
+        line
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn logo_is_ascii_and_matches_the_layout_width() {
+        assert!(LOGO.iter().all(|row| row.is_ascii()));
+        assert_eq!(LOGO.iter().map(|row| row.len()).max(), Some(WIDTH));
+        assert!(LOGO.iter().any(|row| row.contains("oo")));
+        assert!(LOGO.iter().any(|row| row.ends_with("OOO")));
+    }
 }

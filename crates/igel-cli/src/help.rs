@@ -322,7 +322,7 @@ fn heading_lines(heading: &str, usage: &str, width: usize) -> Vec<String> {
     let mut lines = vec![String::new()];
     if left_width + GAP + logo::WIDTH + MARGIN <= width {
         let logo_start = width - MARGIN - logo::WIDTH;
-        for (row, logo) in logo::lines().into_iter().enumerate() {
+        for (row, logo) in logo::lines().enumerate() {
             let left = match row {
                 2 => heading,
                 4 => usage,
