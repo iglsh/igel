@@ -103,6 +103,9 @@ The first test release for the 2027 line, against the 0.1.0 preview.
 - Igel fingerprints native tools and their flags for caching, preserves
   multiple native artifacts from URC, and tracks source and environment changes
   across native dependency builds.
+- `igl check` can reuse a previous full build across the dependency graph.
+  Coverage builds on macOS use the toolchain linker to retain profiling records.
+- Igel and the embedded URC pass the locked workspace check on Rust 1.89.
 - After a toolchain update, rustc-runified quietly stopped compiling: a driver
   works only with the toolchain it was built for, so builds fell back to plain
   `rustc` and `igl doctor` said nothing. Doctor now warns when the driver is
