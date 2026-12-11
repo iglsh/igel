@@ -10,14 +10,14 @@ use std::process::Command;
 pub enum Compiler {
     #[default]
     Rustc,
-    URC,
+    Urc,
 }
 
 impl Compiler {
     pub fn name(self) -> &'static str {
         match self {
             Self::Rustc => "rustc",
-            Self::URC => "urc",
+            Self::Urc => "urc",
         }
     }
 }
@@ -172,7 +172,7 @@ mod tests {
     #[test]
     fn compiler_selection_applies_only_to_igel_and_keeps_command_arguments() {
         for name in ["igl", "cargo"] {
-            for compiler in [Compiler::Rustc, Compiler::URC] {
+            for compiler in [Compiler::Rustc, Compiler::Urc] {
                 let tool = Tool {
                     name: name.into(),
                     bin: "unused".into(),

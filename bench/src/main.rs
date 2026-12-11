@@ -484,7 +484,7 @@ mod cli_tests {
             (vec!["igel-bench", "run"], tool::Compiler::Rustc),
             (
                 vec!["igel-bench", "run", "--suite", "full", "--compiler", "urc"],
-                tool::Compiler::URC,
+                tool::Compiler::Urc,
             ),
         ] {
             let Command::Run(run) = Cli::try_parse_from(args).unwrap().command else {

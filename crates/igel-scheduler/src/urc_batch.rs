@@ -25,7 +25,7 @@ fn identity(path: &Path) -> Option<(u64, u64)> {
     {
         use std::os::unix::fs::MetadataExt;
         let metadata = std::fs::metadata(path).ok()?;
-        return Some((metadata.dev(), metadata.ino()));
+        Some((metadata.dev(), metadata.ino()))
     }
     #[cfg(not(unix))]
     {
@@ -311,14 +311,14 @@ struct Published {
     lock: PathBuf,
     completion: PipelineEvent,
 }
-struct Store {
-    node: NodeId,
-    cas: CasStore,
-    key: String,
-    name: String,
-    version: String,
-    artifacts: Vec<PathBuf>,
-    dependencies: BTreeMap<String, String>,
+pub(crate) struct Store {
+    pub(crate) node: NodeId,
+    pub(crate) cas: CasStore,
+    pub(crate) key: String,
+    pub(crate) name: String,
+    pub(crate) version: String,
+    pub(crate) artifacts: Vec<PathBuf>,
+    pub(crate) dependencies: BTreeMap<String, String>,
 }
 pub(crate) struct State {
     directory: PathBuf,
@@ -580,25 +580,8 @@ impl State {
             .map(|unit| unit.node)
             .collect()
     }
-    pub fn defer_store(
-        &self,
-        node: NodeId,
-        cas: CasStore,
-        key: String,
-        name: String,
-        version: String,
-        artifacts: Vec<PathBuf>,
-        dependencies: BTreeMap<String, String>,
-    ) {
-        self.stores.lock().unwrap().push(Store {
-            node,
-            cas,
-            key,
-            name,
-            version,
-            artifacts,
-            dependencies,
-        });
+    pub fn defer_store(&self, store: Store) {
+        self.stores.lock().unwrap().push(store);
     }
     pub fn commit(
         &self,

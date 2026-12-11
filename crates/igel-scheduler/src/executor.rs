@@ -2973,15 +2973,15 @@ impl UnitJob {
                 if let Some(cas_store) = &self.cas {
                     if let (true, Some(deps)) = (self.publish, &self.compiled_against) {
                         if let Some(batch) = &self.batch {
-                            batch.defer_store(
-                                node_id,
-                                cas_store.clone(),
-                                store_key.clone(),
-                                unit.crate_id.name.clone(),
-                                unit.crate_id.version.to_string(),
-                                artifacts.clone(),
-                                deps.clone(),
-                            );
+                            batch.defer_store(crate::urc_batch::Store {
+                                node: node_id,
+                                cas: cas_store.clone(),
+                                key: store_key.clone(),
+                                name: unit.crate_id.name.clone(),
+                                version: unit.crate_id.version.to_string(),
+                                artifacts: artifacts.clone(),
+                                dependencies: deps.clone(),
+                            });
                         } else {
                             let _ = cas_store.put_unit(
                                 &store_key,

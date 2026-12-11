@@ -534,12 +534,12 @@ pub fn find_urc() -> Option<PathBuf> {
             return Some(pb);
         }
     }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let candidate = dir.join(exe_name("urc"));
-            if candidate.is_file() {
-                return Some(candidate);
-            }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        let candidate = dir.join(exe_name("urc"));
+        if candidate.is_file() {
+            return Some(candidate);
         }
     }
     find_program(Path::new("urc"))
