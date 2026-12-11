@@ -3,32 +3,33 @@
 All notable changes to Igel are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-Versions are `YEAR.MINOR.PATCH`: the year of the release line, a minor
-release for new features, a patch release for fixes. Within a year's line
-releases are compatible (semver-style), so `igl self update` within it is
-always safe; the first stable release is 2027.0.0.
+Igel uses `YEAR.MINOR.PATCH` for stable versions. Release candidates append
+`-rc.N` and are selected explicitly in the installer.
 
-## [2027.0.0] - Unreleased
+## [2027.0.0-rc.1] - Unreleased
 
-The first stable release. Changes since the 0.1.0 preview:
+The first test release for the 2027 line, against the 0.1.0 preview.
 
 ### Added
-- Cross-compilation, built in: `igl cross build|check|test|run|bench|clippy|doc
-  -t <triple>`, and `--cross[=<triple>]` on those commands (`igl build --cross
-  aarch64-unknown-linux-gnu -r`). hyprcross (the `hyprcross/` submodule) does
-  it inside Igel: on this machine when it can build the target, with the
-  target's C compiler as the linker's driver and QEMU, Wine or Wasmtime running
-  the tests; else in a warm container from the target's image
-  (`ghcr.io/runepm/hyprcross/<target>`, 30 targets), where this Igel builds
-  with the host's toolchain and shared cache, mounted at their own paths. A
-  cached build in a warm container takes about as long as on the host.
-  `igl cross targets`, `doctor`, `init`, `daemon` and `images` manage it;
-  `cross.*` settings (`default-target`, `engine`, `daemon`, `idle-timeout`,
-  `container-engine`, `image-repository`, `image-tag`) and
-  `[cross.target.<triple>]` tables (`pre-build`, `env`, `image`, `dockerfile`,
-  `volumes`, `runner`, `sysroot`) configure it, and `Hyprcross.toml` and
-  cross-rs' `Cross.toml` are read too. `igl cross` used to run an installed
-  `cargo-cross`; the built-in command takes its place.
+
+- Built-in cross-compilation through Hyprcross, with 40 advertised targets
+  across Linux, macOS, Windows, Android, FreeBSD, WebAssembly and bare metal.
+  Use `igl build --cross <triple>` or `igl cross build -t <triple>`. Cross builds
+  run directly on the host. A target SDK provides native headers and libraries.
+  QEMU, Wine and Wasmtime can run supported target executables when installed.
+- Bare-metal x86-64 builds use Rust's bundled linker and freestanding Clang
+  defaults for C. Projects can provide their own sysroot, linker script and runner.
+- Ultra Rust Compiler (URC), formerly Hyprc, is available through
+  `--compiler urc`. URC adds shared workspace compilation, source-backed
+  metadata, bundled runtime and standard library coverage, and a recipe for
+  checking and using upstream standard library sources. Proc macros, build
+  scripts, async execution, SIMD, selected ARM64 assembly and multiple library
+  outputs have native regression coverage. Rustc remains available for full
+  ownership and lifetime checking.
+- Compiler, runtime, native HTTP, upstream standard library and cross-target
+  smoke suites, with reproducible compatibility reports and new benchmark tools.
+  See [URC validation](docs/urc-validation-2026-12-10.md) and
+  [cross-compilation](docs/cross-compilation.md).
 - hyprlnk (the `hyprlnk/` submodule, github.com/runepm/hyprlnk), a linker
   developed with Igel and built into it, and Igel's default linker
   (`build.linker = "hyprlnk"`; `"default"` keeps the one rustc and Cargo
@@ -91,6 +92,17 @@ The first stable release. Changes since the 0.1.0 preview:
   run time, as Cargo sets them.
 
 ### Fixed
+
+- Cross builds select a Clang that can emit the target's objects. Native build
+  scripts receive target archivers, SDK headers for bindgen, isolated target
+  pkg-config search paths, and an LLVM import-library tool for Windows GNU.
+  SDK packaging checks catch missing MinGW and i686 glibc headers and a missing
+  SPARC64 dynamic loader. A failed build script reports its compiler diagnostics.
+- Mach-O linking preserves chained fixups and segment layout, and handles
+  additional Objective-C symbol references.
+- Igel fingerprints native tools and their flags for caching, preserves
+  multiple native artifacts from URC, and tracks source and environment changes
+  across native dependency builds.
 - After a toolchain update, rustc-runified quietly stopped compiling: a driver
   works only with the toolchain it was built for, so builds fell back to plain
   `rustc` and `igl doctor` said nothing. Doctor now warns when the driver is
@@ -114,7 +126,7 @@ The first stable release. Changes since the 0.1.0 preview:
 - A missing C cross compiler (`failed to find tool "riscv64-linux-gnu-gcc"`)
   was reported as a missing host compiler, with `pacman -S base-devel` and the
   like as the fix. The hint now names the cross compiler, its package where
-  distributions have one, and building in a container as the alternative.
+  distributions have one.
 - A build script's stored result could carry another project's absolute
   paths into a build: a project restored `ISLE_DIR`, link search paths or
   `DEP_*` values pointing into the target directory of whichever project ran
@@ -221,6 +233,15 @@ The first stable release. Changes since the 0.1.0 preview:
   ever cached. Both are marked with `CACHEDIR.TAG` and left out.
 
 ### Changed
+
+- The help command uses an ASCII hedgehog drawn from the Igel logo, with
+  distinct eye and nose marks in monochrome terminals.
+- CI checks URC and upstream standard library compatibility. Release packaging
+  includes the changelog and checksums, requires the requested target artifact,
+  and publishes tags ending in a prerelease suffix as prereleases.
+- Benchmark reports compare rustc, Cargo and URC with more control over native
+  workspaces and Hyprlift. Compiler progress and test summaries expose more
+  detail without requiring verbose logs.
 - A crate of the project is keyed by the files rustc read for it (its
   modules, `include_str!`/`include_bytes!` files), recorded after it
   compiles, instead of by every file of its package. Editing an integration

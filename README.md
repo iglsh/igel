@@ -1,5 +1,5 @@
 <div align="center">
-<img src="./assets/logo.png" height="80" align="center" alt="Igel logo">
+<img src="./assets/logo.png" height="80px" align="center" alt="Igel logo">
 <h1>
 Igel
 </h1>
@@ -27,6 +27,9 @@ $ igl build
 ```
 
 ## Why Developers Choose Igel
+
+The native compiler is now **URC (Ultra Rust Compiler)**: select it with
+`igl build --compiler urc`. See the [rename and compatibility validation](docs/urc-validation-2026-12-10.md) for verified coverage and remaining blockers.
 
 ### Blazing Speed Where It Counts
 
