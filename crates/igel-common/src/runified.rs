@@ -18,8 +18,8 @@ pub enum Choice {
     /// rustc-runified, or an error saying how to install it.
     Required,
     Rustc,
-    /// hyprc, the fast Rust compiler built into Igel.
-    Hyprc,
+    /// urc, the fast Rust compiler built into Igel.
+    URC,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

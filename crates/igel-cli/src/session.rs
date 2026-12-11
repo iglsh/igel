@@ -47,13 +47,15 @@ impl Session {
         crate::ui::set_quiet(common.quiet);
         let compiler_override = if let Some(comp) = &common.compiler {
             Some(comp.as_str())
-        } else if common.experimental_hyprc {
-            Some("hyprc")
+        } else if common.experimental_urc {
+            Some("urc")
         } else {
             None
         };
-        let mut ws =
-            Workspace::load_with_compiler(common.manifest_path.as_deref(), compiler_override)?;
+        let mut ws = {
+            let _timing = igel_common::timing::phase("load workspace/toolchain");
+            Workspace::load_with_compiler(common.manifest_path.as_deref(), compiler_override)?
+        };
         if let Some(why) = igel_common::toolchain::global().unusable_reason() {
             bail!(why);
         }

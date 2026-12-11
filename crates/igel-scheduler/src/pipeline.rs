@@ -56,4 +56,14 @@ pub enum PipelineEvent {
         compiled: usize,
         failed: usize,
     },
+    WorkspaceCheckStarted {
+        units: usize,
+        native: bool,
+    },
+    WorkspaceCrateProgress {
+        node_id: NodeId,
+        crate_name: String,
+        phase: String,
+        finished: bool,
+    },
 }

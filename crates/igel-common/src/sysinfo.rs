@@ -189,6 +189,28 @@ fn filesystem(path: &std::path::Path) -> Option<(u64, u64)> {
     }
 }
 
+/// Write to child stdin without terminating when the child stops reading.
+/// Darwin requires suppression on the pipe itself: a blocked SIGPIPE can
+/// otherwise be delivered to another thread in the process.
+pub fn write_child_stdin<T>(
+    stdin: &mut std::process::ChildStdin,
+    f: impl FnOnce(&mut std::process::ChildStdin) -> std::io::Result<T>,
+) -> std::io::Result<T> {
+    #[cfg(target_vendor = "apple")]
+    {
+        use std::os::fd::AsRawFd;
+        // Darwin fcntl.h; older libc releases do not expose this constant.
+        const F_SETNOSIGPIPE: libc::c_int = 73;
+        // SAFETY: stdin owns a live pipe descriptor; this sets its write policy.
+        if unsafe { libc::fcntl(stdin.as_raw_fd(), F_SETNOSIGPIPE, 1) } == -1 {
+            return Err(std::io::Error::last_os_error());
+        }
+        f(stdin)
+    }
+    #[cfg(not(target_vendor = "apple"))]
+    without_sigpipe(|| f(stdin))
+}
+
 /// Runs `f` with SIGPIPE blocked, so a vanished pipe reader is `EPIPE` rather than the end of Igel.
 pub fn without_sigpipe<T>(f: impl FnOnce() -> T) -> T {
     #[cfg(unix)]
@@ -232,7 +254,9 @@ mod tests {
         let mut stdin = child.stdin.take().unwrap();
         child.wait().unwrap();
         let data = vec![0u8; 1 << 20];
-        let err = without_sigpipe(|| stdin.write_all(&data).and_then(|_| stdin.flush()));
+        let err = write_child_stdin(&mut stdin, |stdin| {
+            stdin.write_all(&data).and_then(|_| stdin.flush())
+        });
         assert_eq!(err.unwrap_err().kind(), std::io::ErrorKind::BrokenPipe);
         unsafe { libc::signal(libc::SIGPIPE, libc::SIG_IGN) };
     }

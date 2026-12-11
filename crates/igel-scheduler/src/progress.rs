@@ -1,13 +1,16 @@
 use crate::PipelineEvent;
 use igel_graph::NodeId;
 use indicatif::{MultiProgress, ProgressBar, ProgressStyle};
+use std::collections::HashSet;
 use std::time::Duration;
 
-/// Single-line build progress, cut to the terminal width, with active crates oldest first.
+/// Single-line build progress, showing the most recently active crates first.
 pub struct BuildProgress {
     multi: MultiProgress,
     bar: ProgressBar,
     active: Vec<(NodeId, String)>,
+    completed: u64,
+    provisional: HashSet<NodeId>,
 }
 
 impl BuildProgress {
@@ -24,6 +27,8 @@ impl BuildProgress {
             multi,
             bar,
             active: Vec::new(),
+            completed: 0,
+            provisional: HashSet::new(),
         }
     }
 
@@ -47,8 +52,13 @@ impl BuildProgress {
             + format!("{}/{}", self.bar.position(), self.bar.length().unwrap_or(0)).len()
             + 1;
         let room = term_width().saturating_sub(used + 1);
-        let names: Vec<&str> = self.active.iter().map(|(_, l)| l.as_str()).collect();
+        let names: Vec<&str> = self.active.iter().rev().map(|(_, l)| l.as_str()).collect();
         self.bar.set_message(fit_list(&names, room));
+    }
+
+    fn update_position(&self) {
+        self.bar
+            .set_position(self.completed + self.provisional.len() as u64);
     }
 
     pub fn on_event(&mut self, event: &PipelineEvent) {
@@ -63,15 +73,36 @@ impl BuildProgress {
                 self.start(*node_id, format!("{crate_name} (build script)"));
             }
             PipelineEvent::BuildScriptFinished { node_id, .. } => self.stop(*node_id),
-            PipelineEvent::CacheHit { .. } => self.bar.inc(1),
-            PipelineEvent::BuildFinished { node_id, .. } => {
+            PipelineEvent::CacheHit { node_id, .. }
+            | PipelineEvent::BuildFinished { node_id, .. } => {
+                self.provisional.remove(node_id);
+                self.completed += 1;
+                self.update_position();
                 self.stop(*node_id);
-                self.bar.inc(1);
             }
             PipelineEvent::BuildFailed { node_id, .. } => {
+                self.provisional.remove(node_id);
+                self.update_position();
                 self.stop(*node_id);
             }
             PipelineEvent::AllComplete { .. } => self.finish(),
+            PipelineEvent::WorkspaceCheckStarted { .. } => {
+                self.active.clear();
+                self.bar.set_message("resolving workspace");
+            }
+            PipelineEvent::WorkspaceCrateProgress {
+                node_id,
+                crate_name,
+                phase,
+                finished,
+            } => {
+                if *finished {
+                    self.provisional.insert(*node_id);
+                }
+                self.update_position();
+                self.active.clear();
+                self.start(*node_id, format!("{crate_name} ({phase})"));
+            }
             _ => {}
         }
     }
@@ -146,5 +177,54 @@ mod tests {
         assert_eq!(fit_list(&names, 26), "serde_derive, syn +2");
         assert_eq!(fit_list(&names, 5), "");
         assert_eq!(fit_list(&[], 10), "");
+    }
+}
+
+#[cfg(test)]
+mod workspace_tests {
+    use super::*;
+
+    #[test]
+    fn streamed_progress_advances_once_and_commit_does_not_double_count() {
+        let multi = MultiProgress::with_draw_target(indicatif::ProgressDrawTarget::hidden());
+        let mut progress = BuildProgress::new(multi, 2);
+        let event = PipelineEvent::WorkspaceCrateProgress {
+            node_id: NodeId(0),
+            crate_name: "fast_crate".into(),
+            phase: "checked".into(),
+            finished: true,
+        };
+        progress.on_event(&event);
+        progress.on_event(&event);
+        assert_eq!(progress.bar.position(), 1);
+        assert!(progress.bar.message().contains("fast_crate"));
+        progress.on_event(&PipelineEvent::BuildFinished {
+            node_id: NodeId(0),
+            artifacts: vec![],
+            duration: Duration::ZERO,
+            warnings: String::new(),
+            diagnostics: vec![],
+        });
+        assert_eq!(progress.bar.position(), 1);
+        progress.on_event(&PipelineEvent::WorkspaceCrateProgress {
+            node_id: NodeId(1),
+            crate_name: "executable".into(),
+            phase: "building".into(),
+            finished: false,
+        });
+        assert_eq!(progress.bar.position(), 1);
+        progress.on_event(&PipelineEvent::WorkspaceCrateProgress {
+            node_id: NodeId(1),
+            crate_name: "executable".into(),
+            phase: "compiled".into(),
+            finished: true,
+        });
+        assert_eq!(progress.bar.position(), 2);
+        progress.on_event(&PipelineEvent::BuildFailed {
+            node_id: NodeId(1),
+            error: "failed".into(),
+            diagnostics: vec![],
+        });
+        assert_eq!(progress.bar.position(), 1);
     }
 }

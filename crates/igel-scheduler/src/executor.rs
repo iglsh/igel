@@ -361,12 +361,12 @@ impl BuildExecutor {
     }
 
     /// Under `auto`, the compiler uses the cores nobody else will. Parallel compilers always get
-    /// a count, 1 when the setting is `off`, so independent hyprc processes do not each create a
+    /// a count, 1 when the setting is `off`, so independent urc processes do not each create a
     /// machine-sized Rayon pool and oversubscribe the build.
     fn frontend_threads_for(&self, busy: usize, waiting: usize) -> Option<usize> {
         let tc = toolchain::global();
         let n = frontend_threads(self.frontend_threads, self.cpus, busy, waiting);
-        if tc.hyprc || tc.runified.as_ref().is_some_and(|d| d.supports("threads")) {
+        if tc.urc || tc.runified.as_ref().is_some_and(|d| d.supports("threads")) {
             return Some(n.unwrap_or(1));
         }
         n.filter(|_| tc.accepts_unstable_flags())
@@ -422,6 +422,30 @@ impl BuildExecutor {
             .map_err(IgelError::Io)?;
 
         let topo = graph.topological_sort()?;
+        let native_batch = topo.iter().any(|id| {
+            crate::urc_batch::eligible(&graph.node(*id).unit) && !graph.node(*id).unit.check_only
+        });
+        if toolchain::global().urc && igel_common::timing::enabled() {
+            eprintln!(
+                "  [timing] urc batch: sandbox={}, native={}, capable={}",
+                self.sandbox.is_some(),
+                native_batch,
+                toolchain::global().supports_urc_native_batch()
+            );
+        }
+        let batch = (!std::env::var("IGEL_URC_BATCH").is_ok_and(|value| value == "0")
+            && self.sandbox.is_none()
+            && if native_batch {
+                toolchain::global().supports_urc_native_batch()
+            } else {
+                toolchain::global().supports_urc_batch()
+            }
+            && crate::urc_batch::compatible(graph, &topo))
+        .then(|| {
+            crate::urc_batch::State::new(&self.config.target_dir, native_batch)
+                .map(std::sync::Arc::new)
+        })
+        .transpose()?;
 
         let source_cache_path = self.config.fingerprint_dir.join("source-cache.json");
         let mut source_cache =
@@ -481,7 +505,7 @@ impl BuildExecutor {
         let mut contents: HashMap<NodeId, Content> = HashMap::new();
         // Compiled against a dependency build the store doesn't hold under its key: never published.
         let mut tainted: HashSet<NodeId> = HashSet::new();
-        let mut compiled = 0;
+        let mut compiled: usize = 0;
         let mut cached = 0;
         let mut failed: Vec<NodeId> = Vec::new();
 
@@ -524,6 +548,11 @@ impl BuildExecutor {
                         }
                     })
                     .ok()?;
+                if let Some(batch) = &batch
+                    && crate::urc_batch::eligible(unit)
+                {
+                    batch.capture(id, &linked.files, true).ok()?;
+                }
                 (!linked.files.is_empty()).then_some((id, linked))
             };
             let mut restored: HashMap<NodeId, igel_cas::store::Linked> = if topo.len() < 48 {
@@ -874,6 +903,9 @@ impl BuildExecutor {
                         worker_tx.clone(),
                     );
                     job.script_only = script_only;
+                    if !script_only && crate::urc_batch::eligible(&job.unit) {
+                        job.batch = batch.clone();
+                    }
                     if !script_only {
                         job.compiled_against = compiled_against(graph, node_id, &contents);
                         let fits = job.compiled_against.is_some()
@@ -1172,11 +1204,166 @@ impl BuildExecutor {
             let _ = t.join();
         }
 
+        let mut unvalidated = HashSet::new();
+        if let Some(batch) = &batch {
+            let pending = batch.nodes();
+            if !pending.is_empty() {
+                if failed.is_empty() {
+                    let begun = now();
+                    let _ = self.event_tx.send(PipelineEvent::WorkspaceCheckStarted {
+                        units: pending.len(),
+                        native: batch.native,
+                    });
+                    let checked = self
+                        .prepare_urc_workspace(
+                            batch,
+                            graph,
+                            &topo,
+                            &pending,
+                            &unit_base_keys,
+                            &unit_cas_keys,
+                            &artifact_paths,
+                            &metadata_paths,
+                            &build_script_outputs,
+                            worker_tx.clone(),
+                            match self.frontend_threads {
+                                igel_common::settings::FrontendThreads::Fixed(n) => n,
+                                _ => self.cpus.min(self.max_jobs).clamp(1, 8),
+                            },
+                        )
+                        .and_then(|(command, manifest)| {
+                            run_urc_workspace_check(command, manifest, &self.event_tx)
+                        });
+                    let outputs =
+                        checked.and_then(|()| batch.finish_native().map_err(IgelError::Io));
+                    let outputs = match outputs {
+                        Ok(outputs) => outputs,
+                        Err(error) => {
+                            batch.discard();
+                            return Err(error);
+                        }
+                    };
+                    // Interface publication cannot know the selected module
+                    // and include files. Learn those only from the successful
+                    // shared frontend, then key the transaction in topological
+                    // order so dependents use their producers' final keys.
+                    if toolchain::global().supports_urc_dep_info()
+                        && let Some(cas) = &self.cas
+                    {
+                        let mut learned = HashMap::new();
+                        for (id, mut read, declared) in batch.read_inputs()? {
+                            let unit = &graph.node(id).unit;
+                            if self
+                                .read_mode(graph, id, &unit_cas_keys, &mut source_cache, false)
+                                .is_none()
+                            {
+                                continue;
+                            }
+                            for path in &mut read.files {
+                                *path = inputs::relative_to(path, &unit.manifest_dir);
+                            }
+                            read.files.sort();
+                            read.files.dedup();
+                            if let Some(key) = read_record_key(unit, &mut source_cache) {
+                                cas.put_value(&format!("{key}-read"), &read)
+                                    .map_err(|error| IgelError::Other(error.to_string()))?;
+                                learned.insert(id, declared);
+                            }
+                        }
+                        for &id in &topo {
+                            if !pending.contains(&id) {
+                                continue;
+                            }
+                            let previous = unit_base_keys[&id].clone();
+                            let (base, _) = self.compute_keys(
+                                graph,
+                                id,
+                                &unit_cas_keys,
+                                &mut source_cache,
+                                false,
+                            );
+                            let mut declared: DeclaredInputs = cas
+                                .get_value(&format!("{previous}-inputs"))
+                                .unwrap_or_default();
+                            if let Some(inputs) = learned.remove(&id) {
+                                declared.merge(inputs);
+                            }
+                            if !declared.is_empty() {
+                                cas.put_value(&format!("{base}-inputs"), &declared)
+                                    .map_err(|error| IgelError::Other(error.to_string()))?;
+                            }
+                            let key = effective_key(
+                                &base,
+                                Some(&declared),
+                                graph.node(id).unit.build_script.is_some(),
+                            );
+                            batch.rekey(id, &key);
+                            let unit = &graph.node(id).unit;
+                            if unit.build_script.is_some()
+                                && unit.ext.script_owner.is_none()
+                                && let Some(output) = build_script_outputs.get(&id)
+                            {
+                                let out_dir = self.config.build_script_out_dir_by_key(
+                                    self.profile.output_dir_name(),
+                                    &script_key(unit),
+                                );
+                                store_script_output(
+                                    cas,
+                                    &format!("{key}-script-output"),
+                                    output,
+                                    &out_dir,
+                                    &unit.manifest_dir,
+                                );
+                            }
+                            unit_base_keys.insert(id, base);
+                            unit_cas_keys.insert(id, key);
+                        }
+                    }
+                    batch.commit(&pending, &self.event_tx)?;
+                    for (id, artifacts) in outputs {
+                        uplift_artifacts(
+                            &self.config,
+                            &self.profile,
+                            &graph.node(id).unit,
+                            &artifacts,
+                        );
+                    }
+                    steps.insert(
+                        StepId {
+                            node: usize::MAX,
+                            script: false,
+                            link: false,
+                        },
+                        Step {
+                            label: if batch.native {
+                                "workspace build"
+                            } else {
+                                "workspace check"
+                            }
+                            .into(),
+                            kind: if batch.native { "build" } else { "check" },
+                            ready: begun,
+                            start: begun,
+                            metadata: None,
+                            end: now(),
+                            gates: pending
+                                .iter()
+                                .map(|id| Gate::End(step_id(*id, false)))
+                                .collect(),
+                        },
+                    );
+                } else {
+                    unvalidated = pending;
+                    compiled = compiled.saturating_sub(unvalidated.len());
+                    batch.discard();
+                }
+            }
+        }
         let failed_set: HashSet<NodeId> = failed.iter().copied().collect();
         self.save_identities(
             graph,
             &topo,
-            |id| completed.contains(&id) && !failed_set.contains(&id),
+            |id| completed.contains(&id) && !failed_set.contains(&id) && !unvalidated.contains(&id),
             &unit_cas_keys,
             &mut source_cache,
         );
@@ -1228,6 +1415,144 @@ impl BuildExecutor {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn prepare_urc_workspace(
+        &self,
+        self_batch: &crate::urc_batch::State,
+        graph: &BuildGraph,
+        topo: &[NodeId],
+        pending: &HashSet<NodeId>,
+        base_keys: &HashMap<NodeId, String>,
+        keys: &HashMap<NodeId, String>,
+        artifacts: &HashMap<NodeId, Vec<PathBuf>>,
+        metadata: &HashMap<NodeId, PathBuf>,
+        scripts: &HashMap<NodeId, BuildScriptOutput>,
+        worker_tx: Sender<WorkerMsg>,
+        threads: usize,
+    ) -> IgelResult<(std::process::Command, PathBuf)> {
+        let mut units = Vec::new();
+        for &id in topo {
+            let unit = &graph.node(id).unit;
+            if !crate::urc_batch::eligible(unit) {
+                continue;
+            }
+            let interface = self_batch
+                .interface(id)?
+                .or_else(|| metadata.get(&id).cloned())
+                .or_else(|| {
+                    artifacts
+                        .get(&id)?
+                        .iter()
+                        .find(|path| {
+                            path.extension()
+                                .is_some_and(|extension| extension == "rmeta")
+                        })
+                        .cloned()
+                });
+            let Some(interface) = interface else {
+                if pending.contains(&id) {
+                    return Err(IgelError::Other(format!(
+                        "missing source interface for {}",
+                        unit.crate_id.name
+                    )));
+                }
+                continue;
+            };
+            let job = self.prepare_job(
+                graph,
+                id,
+                false,
+                &base_keys[&id],
+                &keys[&id],
+                dep_keys_of(graph, id, keys),
+                artifacts,
+                metadata,
+                scripts,
+                worker_tx.clone(),
+            );
+            let mut builder = build_rustc_command(
+                unit,
+                &self.profile,
+                &self.config,
+                &job.extern_deps,
+                job.build_output.as_ref(),
+                self.color,
+            );
+            for (key, value) in &job.extra_env {
+                builder = builder.env(key, value);
+            }
+            for (key, value, force) in &self.config_env {
+                if *force || std::env::var_os(key).is_none() {
+                    builder = builder.env(key, value);
+                }
+            }
+            let command = builder.build_with_command(job.compiler_command(unit.ext.member));
+            let arguments = command
+                .get_args()
+                .map(|arg| {
+                    arg.to_str().map(str::to_owned).ok_or_else(|| {
+                        IgelError::Other("workspace checking requires UTF-8 arguments".into())
+                    })
+                })
+                .collect::<IgelResult<Vec<_>>>()?;
+            let environment: std::collections::BTreeMap<_, _> = command
+                .get_envs()
+                .filter_map(|(key, value)| {
+                    let key = key.to_str()?;
+                    if key == toolchain::EMBEDDED_URC_ENV
+                        || key == igel_common::linker::EMBEDDED_ENV
+                    {
+                        return None;
+                    }
+                    Some((key.to_owned(), value?.to_str()?.to_owned()))
+                })
+                .collect();
+            units.push(serde_json::json!({"args":arguments,"env":environment,
+                "cwd":command.get_current_dir().unwrap_or(&self.config.project_root),
+                "interface":interface,"check":pending.contains(&id),
+                "node":id.0,"name":unit.crate_id.name}));
+        }
+        let directory = self.config.target_dir.join(".urc-check");
+        std::fs::create_dir_all(&directory)?;
+        let manifest = directory.join(format!("workspace-{}.json", std::process::id()));
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&manifest)?;
+        serde_json::to_writer(
+            &mut file,
+            &serde_json::json!({"units":units,"threads":threads,
+                "staging":self_batch.staging(), "results":self_batch.results(),
+                "timings":igel_common::timing::enabled(),"progress":true}),
+        )
+        .map_err(|error| IgelError::Other(error.to_string()))?;
+        drop(file);
+        let mut command = toolchain::global().rustc_command(false);
+        command
+            .current_dir(&self.config.project_root)
+            .arg(if self_batch.native {
+                "--urc-build-batch"
+            } else {
+                "--urc-check-batch"
+            })
+            .arg(&manifest);
+        if self_batch.native {
+            // Native jobs can select Igel itself as their embedded linker.
+            // The shared compiler process must preserve that dispatch marker.
+            command.env(igel_common::linker::EMBEDDED_ENV, "1");
+        }
+        if let Some(policy) = &self.sandbox {
+            command = policy
+                .sandbox
+                .wrap(&command, &[&self.config.target_dir], false);
+        }
+        Ok((command, manifest))
+    }
+
     fn compute_keys(
         &self,
         graph: &BuildGraph,
@@ -1276,6 +1601,15 @@ impl BuildExecutor {
     ) -> Option<Option<String>> {
         let node = graph.node(id);
         let unit = &node.unit;
+        // Older external compilers report only the root file. Keep their
+        // conservative package keys; complete read sets are a capability.
+        if toolchain::global().urc
+            && !unit.ext.for_host
+            && unit.crate_type != CrateType::ProcMacro
+            && !toolchain::global().supports_urc_dep_info()
+        {
+            return None;
+        }
         if unit.crate_id.source != CrateSource::Local {
             return None;
         }
@@ -1736,11 +2070,79 @@ impl BuildExecutor {
             read_script: None,
             compiled_against: None,
             publish: false,
+            batch: None,
         }
     }
 }
 
+fn run_urc_workspace_check(
+    command: std::process::Command,
+    manifest: PathBuf,
+    events: &Sender<PipelineEvent>,
+) -> IgelResult<()> {
+    let native = command
+        .get_args()
+        .any(|argument| argument == "--urc-build-batch");
+    let data: serde_json::Value = serde_json::from_slice(&std::fs::read(&manifest)?)
+        .map_err(|error| IgelError::Other(error.to_string()))?;
+    let units: HashMap<PathBuf, (NodeId, String)> = data["units"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|unit| unit["check"].as_bool() == Some(true))
+        .filter_map(|unit| {
+            Some((
+                PathBuf::from(unit["interface"].as_str()?),
+                (
+                    NodeId(unit["node"].as_u64()? as usize),
+                    unit["name"].as_str()?.to_owned(),
+                ),
+            ))
+        })
+        .collect();
+    let result =
+        RustcInvoker::new().invoke_streaming_with_progress(command, &mut |_| {}, &mut |message| {
+            let Some((node_id, name)) = message["interface"]
+                .as_str()
+                .and_then(|path| units.get(Path::new(path)))
+            else {
+                return;
+            };
+            let Some(phase) = message["phase"].as_str() else {
+                return;
+            };
+            let _ = events.send(PipelineEvent::WorkspaceCrateProgress {
+                node_id: *node_id,
+                crate_name: name.clone(),
+                phase: phase.to_owned(),
+                finished: message["finished"].as_bool().unwrap_or(false),
+            });
+        });
+    let _ = std::fs::remove_file(&manifest);
+    match result {
+        Ok(output) if output.success => {
+            if igel_common::timing::enabled() {
+                eprint!("{}", output.stderr_raw);
+            }
+            Ok(())
+        }
+        Ok(output) => Err(IgelError::Other(format!(
+            "{} failed:\n{}",
+            if native {
+                "workspace compilation"
+            } else {
+                "workspace checking"
+            },
+            render_compile_error(&output)
+        ))),
+        Err(error) => Err(IgelError::Other(format!(
+            "cannot run workspace checker: {error}"
+        ))),
+    }
+}
+
 struct UnitJob {
+    batch: Option<std::sync::Arc<crate::urc_batch::State>>,
     node_id: NodeId,
     unit: CompilationUnit,
     extern_deps: Vec<(String, PathBuf)>,
@@ -1794,7 +2196,7 @@ impl UnitJob {
     }
 
     fn host_compiler_command(&self, member: bool) -> std::process::Command {
-        let cmd = if self.toolchain.hyprc {
+        let cmd = if self.toolchain.urc {
             self.toolchain.host_rustc_command(member)
         } else {
             self.toolchain.rustc_command(member)
@@ -1867,6 +2269,11 @@ impl UnitJob {
             return false;
         };
         if linked.is_empty() || !fits(&manifest) {
+            return false;
+        }
+        if let Some(batch) = &self.batch
+            && batch.capture(self.node_id, &linked, true).is_err()
+        {
             return false;
         }
         let content = manifest.content();
@@ -2018,9 +2425,18 @@ impl UnitJob {
             let deps_dir = config.deps_dir(profile.output_dir_name());
             let tc = self.toolchain;
             let eff = unit.effective_profile(profile);
+            let mut rustc_tc;
+            let script_tc = if tc.urc && !unit.uses_urc(true) {
+                rustc_tc = tc.clone();
+                rustc_tc.urc = false;
+                rustc_tc.exec = tc.rustc.clone();
+                &rustc_tc
+            } else {
+                tc
+            };
             // `TARGET` must be a real triple; `CARGO_CFG_*` describes the target, never this machine.
             let target_info = TargetInfo::query(
-                tc,
+                script_tc,
                 unit.target.as_ref().map(|t| t.0.as_str()),
                 &unit.ext.rustflags,
             );
@@ -2039,7 +2455,7 @@ impl UnitJob {
                 }
                 .to_string(),
                 num_jobs: self.max_jobs as u32,
-                rustc: tc.exec.clone(),
+                rustc: script_tc.exec.clone(),
                 rustdoc: tc.rustdoc.clone(),
                 rustc_wrapper: tc.wrapper.clone(),
                 rustc_workspace_wrapper: tc.workspace_wrapper.clone(),
@@ -2057,7 +2473,7 @@ impl UnitJob {
                 links: unit.links.clone(),
                 rustflags: unit.ext.script_rustflags.clone(),
                 config_env: self.config_env.clone(),
-                hyprc: tc.hyprc,
+                urc: script_tc.urc,
             };
             let compile_env = BuildScriptEnv {
                 linker: unit.ext.script_linker.as_ref().map(PathBuf::from),
@@ -2316,26 +2732,41 @@ impl UnitJob {
         }
         // What links the executable later: this command, minus what only compiling needs.
         let link_builder = self.link_late.then(|| cmd_builder.clone());
-        if let Some(n) = self.frontend_threads {
-            if self.toolchain.hyprc {
-                cmd_builder = cmd_builder.env("RAYON_NUM_THREADS", &n.to_string());
-            } else {
-                cmd_builder = cmd_builder.extra_flags(vec![if self.toolchain.runified.is_some() {
-                    format!("--runified=threads={n}")
-                } else {
-                    format!("-Zthreads={n}")
-                }]);
+        if unit.uses_urc(self.toolchain.urc) {
+            // None means no extra frontend workers, not Rayon's all-core
+            // default. Every scheduled crate otherwise starts its own pool.
+            let threads = self.frontend_threads.unwrap_or(1);
+            cmd_builder = cmd_builder.env("RAYON_NUM_THREADS", &threads.to_string());
+            if !unit.is_build_script
+                && !unit.ext.for_host
+                && unit.crate_type != CrateType::ProcMacro
+            {
+                cmd_builder = cmd_builder.env("URC_PIPELINED_INTERFACE", "1");
             }
+        } else if !self.toolchain.urc
+            && let Some(n) = self.frontend_threads
+        {
+            cmd_builder = cmd_builder.extra_flags(vec![if self.toolchain.runified.is_some() {
+                format!("--runified=threads={n}")
+            } else {
+                format!("-Zthreads={n}")
+            }]);
         }
         if self.link_late {
             cmd_builder = cmd_builder.extra_flags(vec!["--runified=no-link".into()]);
         }
-        let compiler_base = if unit.crate_type == CrateType::ProcMacro {
+        let compiler_base = if unit.crate_type == CrateType::ProcMacro
+            || unit.ext.for_host
+            || unit.ext.compiler_backend.as_deref() == Some("rustc")
+        {
             self.host_compiler_command(unit.ext.member)
         } else {
             self.compiler_command(unit.ext.member)
         };
         let mut cmd = cmd_builder.build_with_command(compiler_base);
+        if self.batch.is_some() {
+            cmd.arg("--urc-interface-only");
+        }
         // Alive until the compiler exits.
         let own = self.own_tokens.and_then(|n| jobserver::Client::new(n).ok());
         if let Some(js) = own.as_ref().or(self.jobserver.as_ref()) {
@@ -2508,13 +2939,26 @@ impl UnitJob {
                     own_content = igel_cas::store::content_of_files(&artifacts);
                 }
 
-                let _ = self.event_tx.send(PipelineEvent::BuildFinished {
+                let completion = PipelineEvent::BuildFinished {
                     node_id,
                     artifacts: artifacts.clone(),
                     duration,
                     warnings: warnings.clone(),
                     diagnostics: diagnostics.clone(),
-                });
+                };
+                if let Some(batch) = &self.batch {
+                    if let Err(error) = batch.capture(node_id, &artifacts, false) {
+                        self.fail(error.to_string(), error.to_string());
+                        return;
+                    }
+                    let lock = config
+                        .profile_target_dir(profile.output_dir_name())
+                        .join(".igel-locks")
+                        .join(script_key(unit));
+                    batch.published(node_id, completion, lock);
+                } else {
+                    let _ = self.event_tx.send(completion);
+                }
                 let _ = self.worker_tx.send(WorkerMsg::Finished {
                     node_id,
                     artifacts: artifacts.clone(),
@@ -2528,17 +2972,29 @@ impl UnitJob {
 
                 if let Some(cas_store) = &self.cas {
                     if let (true, Some(deps)) = (self.publish, &self.compiled_against) {
-                        let _ = cas_store.put_unit(
-                            &store_key,
-                            &unit.crate_id.name,
-                            &unit.crate_id.version.to_string(),
-                            &artifacts,
-                            &igel_cas::store::PutOptions {
-                                adopt: true,
-                                compiled_against: deps.clone(),
-                                replace_stale: true,
-                            },
-                        );
+                        if let Some(batch) = &self.batch {
+                            batch.defer_store(
+                                node_id,
+                                cas_store.clone(),
+                                store_key.clone(),
+                                unit.crate_id.name.clone(),
+                                unit.crate_id.version.to_string(),
+                                artifacts.clone(),
+                                deps.clone(),
+                            );
+                        } else {
+                            let _ = cas_store.put_unit(
+                                &store_key,
+                                &unit.crate_id.name,
+                                &unit.crate_id.version.to_string(),
+                                &artifacts,
+                                &igel_cas::store::PutOptions {
+                                    adopt: true,
+                                    compiled_against: deps.clone(),
+                                    replace_stale: true,
+                                },
+                            );
+                        }
                     }
                     if !warnings.is_empty() {
                         let _ = cas_store.put_value(&format!("{store_key}-warnings"), &warnings);
@@ -3208,6 +3664,22 @@ pub fn with_cargo_env(
         )
 }
 
+fn codegen_profile<'a>(unit: &'a CompilationUnit, profile: &'a Profile) -> std::borrow::Cow<'a, Profile> {
+    let effective = unit.effective_profile(profile);
+    // Cargo uses unwind for host tools and their dependencies, including
+    // build scripts and proc-macros, and for test harnesses.
+    if effective.panic != igel_common::PanicStrategy::Unwind
+        && (unit.ext.for_host || unit.harness || unit.crate_type == CrateType::ProcMacro)
+    {
+        std::borrow::Cow::Owned(Profile {
+            panic: igel_common::PanicStrategy::Unwind,
+            ..effective.clone()
+        })
+    } else {
+        std::borrow::Cow::Borrowed(effective)
+    }
+}
+
 pub fn with_profile_flags(
     mut builder: RustcCommandBuilder,
     profile: &Profile,
@@ -3297,7 +3769,7 @@ pub fn build_rustc_command(
     build_output: Option<&BuildScriptOutput>,
     color: bool,
 ) -> RustcCommandBuilder {
-    let eff = unit.effective_profile(profile);
+    let eff = codegen_profile(unit, profile);
     // Project crates compile from the project root with relative paths; others from their own package root.
     // rustc hashes its working directory into the crate's identity, so this must be stable.
     let unit_source_root = igel_common::fsutil::simplified(&unit.source_root);
@@ -3334,20 +3806,7 @@ pub fn build_rustc_command(
             )
         })
     };
-    // Test harnesses and proc-macros need unwinding: they ignore `panic = "abort"`, as in Cargo.
-    let unwinding;
-    let eff = if eff.panic != igel_common::PanicStrategy::Unwind
-        && (unit.harness || unit.crate_type == CrateType::ProcMacro)
-    {
-        unwinding = Profile {
-            panic: igel_common::PanicStrategy::Unwind,
-            ..eff.clone()
-        };
-        &unwinding
-    } else {
-        eff
-    };
-    builder = with_profile_flags(builder, eff, compiled_for(unit), links_final_artifact);
+    builder = with_profile_flags(builder, &eff, compiled_for(unit), links_final_artifact);
     builder = with_cargo_env(builder, unit);
     if eff.trim_paths {
         builder = builder.extra_flags(trim_path_flags(unit, config));
@@ -3456,7 +3915,7 @@ pub fn build_rustc_command(
         builder = builder.feature(feat);
     }
 
-    if unit.build_script.is_some() {
+    if unit.build_script.is_some() || unit.ext.script_owner.is_some() || build_output.is_some() {
         let key = unit
             .ext
             .script_owner
@@ -3621,6 +4080,9 @@ pub fn read_record_key(
     let root = igel_fingerprint::hasher::file_hash(&unit.source_root, source_cache)?;
     let mut hb = igel_common::hash::HashBuilder::new();
     hb.update(b"read-record\0");
+    if toolchain::global().urc && unit.uses_urc(true) {
+        hb.update(b"urc-complete-dep-info=1\0");
+    }
     hb.update(unit.metadata_hash().as_bytes());
     hb.update(b"\0");
     hb.update(unit.crate_id.name.as_bytes());
@@ -3679,7 +4141,7 @@ fn identity_with(
     };
     const UNIT: &str = "unit (features, crate type, edition, target)";
     hb.update(UNIT, unit.metadata_hash().as_bytes());
-    let eff = unit.effective_profile(profile);
+    let eff = codegen_profile(unit, profile);
     hb.update("profile", eff.codegen_fingerprint().as_bytes());
     if eff.split_debuginfo.is_none()
         && let Some(split) = eff.split_debuginfo_for(compiled_for(unit))
@@ -3692,6 +4154,13 @@ fn identity_with(
         "toolchain",
         toolchain::global().identity_for(unit.ext.member).as_bytes(),
     );
+    if toolchain::global().urc {
+        if !unit.uses_urc(true) {
+            hb.update("toolchain", b"\0compiler_backend=host-rustc");
+        } else {
+            hb.update("toolchain", b"\0compiler_backend=urc");
+        }
+    }
     hb.update("toolchain", INVOCATION.as_bytes());
     for flag in &unit.ext.rustflags {
         hb.update("rustflags", b"\0rustflag=");

@@ -157,7 +157,7 @@ pub const KEYS: &[KeyDef] = &[
                       (`build.frontend-threads`), and executables and tests that compile while \
                       their dependencies are still generating code, linking once they are done. \
                       `runified`: rustc-runified, or an error saying how to install it. `rustc`: \
-                      always the toolchain's `rustc`. `hyprc`: the experimental built-in hyprc compiler.",
+                      always the toolchain's `rustc`. `urc`: the experimental built-in urc compiler.",
     },
     KeyDef {
         name: "build.linker",
@@ -678,9 +678,9 @@ impl Settings {
                 "auto" => Ok(Choice::Auto),
                 "runified" => Ok(Choice::Required),
                 "rustc" => Ok(Choice::Rustc),
-                "hyprc" => Ok(Choice::Hyprc),
+                "urc" => Ok(Choice::URC),
                 other => Err(format!(
-                    "unknown `build.compiler` `{other}`: expected `auto`, `runified`, `rustc` or `hyprc`"
+                    "unknown `build.compiler` `{other}`: expected `auto`, `runified`, `rustc` or `urc`"
                 )),
             },
             Some(_) => Ok(Choice::Auto),

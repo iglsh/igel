@@ -46,13 +46,13 @@ use graph::Mode;
 fn main() {
     let sandbox = std::env::args_os().nth(1).as_deref()
         == Some(std::ffi::OsStr::new(igel_common::sandbox::HELPER_ARG));
-    // `build.compiler = "hyprc"`: this process is running the hyprc compiler.
-    if !sandbox && std::env::var_os(igel_common::toolchain::EMBEDDED_HYPRC_ENV).is_some() {
-        std::process::exit(hyprc::main_with_args(std::env::args_os()));
+    // `build.compiler = "urc"`: this process is running the urc compiler.
+    if !sandbox && std::env::var_os(igel_common::toolchain::EMBEDDED_URC_ENV).is_some() {
+        std::process::exit(urc::main_with_args(std::env::args_os()));
     }
-    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("__hyprc")) {
-        let args = std::iter::once(OsString::from("hyprc")).chain(std::env::args_os().skip(2));
-        std::process::exit(hyprc::main_with_args(args));
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("__urc")) {
+        let args = std::iter::once(OsString::from("urc")).chain(std::env::args_os().skip(2));
+        std::process::exit(urc::main_with_args(args));
     }
     // `build.linker = "hyprlnk"`: this process is rustc running "the linker" — unless it is the
     // sandbox that rustc runs in, which passes the variable on to it.

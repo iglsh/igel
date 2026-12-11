@@ -66,8 +66,18 @@ impl RustcInvoker {
     /// Calls `on_artifact` as rustc announces each artifact; dep-info comes before metadata.
     pub fn invoke_streaming(
         &self,
+        cmd: Command,
+        on_artifact: &mut dyn FnMut(&ArtifactEvent),
+    ) -> Result<CompilationResult> {
+        self.invoke_streaming_with_progress(cmd, on_artifact, &mut |_| {})
+    }
+
+    /// Stream compiler workspace progress without mixing it into diagnostics.
+    pub fn invoke_streaming_with_progress(
+        &self,
         mut cmd: Command,
         on_artifact: &mut dyn FnMut(&ArtifactEvent),
+        on_progress: &mut dyn FnMut(&serde_json::Value),
     ) -> Result<CompilationResult> {
         cmd.stderr(Stdio::piped());
         cmd.stdout(Stdio::null());
@@ -82,11 +92,14 @@ impl RustcInvoker {
         let mut line = String::new();
 
         while reader.read_line(&mut line)? > 0 {
-            stderr_raw.push_str(&line);
-
             if line.starts_with('{')
                 && let Ok(value) = serde_json::from_str::<serde_json::Value>(&line)
             {
+                if value.get("$message_type").and_then(|v| v.as_str()) == Some("urc-progress") {
+                    on_progress(&value);
+                    line.clear();
+                    continue;
+                }
                 if value.get("$message_type").and_then(|v| v.as_str()) == Some("artifact") {
                     if let Ok(artifact) = serde_json::from_value::<ArtifactEvent>(value.clone()) {
                         on_artifact(&artifact);
@@ -103,6 +116,7 @@ impl RustcInvoker {
                     });
                 }
             }
+            stderr_raw.push_str(&line);
             line.clear();
         }
 
@@ -199,4 +213,37 @@ fn wait_with_peak_memory(
     child: &mut std::process::Child,
 ) -> std::io::Result<(std::process::ExitStatus, Option<u64>)> {
     child.wait().map(|s| (s, None))
+}
+
+#[cfg(all(test, unix))]
+mod progress_tests {
+    use super::*;
+
+    #[test]
+    fn workspace_progress_is_delivered_before_exit_and_not_a_diagnostic() {
+        let ack = std::env::temp_dir().join(format!("igel-progress-ack-{}", std::process::id()));
+        let _ = std::fs::remove_file(&ack);
+        let mut command = Command::new("sh");
+        command.arg("-c").arg(r#"
+            printf '%s\n' '{"$message_type":"urc-progress","interface":"lib.rmeta","phase":"checked","finished":true}' >&2
+            sleep 0.1
+            test -f "$1"
+        "#).arg("progress-test").arg(&ack);
+        let mut messages = 0;
+        let output = RustcInvoker::new()
+            .invoke_streaming_with_progress(command, &mut |_| {}, &mut |message| {
+                assert_eq!(message["phase"], "checked");
+                std::fs::write(&ack, "").unwrap();
+                messages += 1;
+            })
+            .unwrap();
+        assert!(
+            output.success,
+            "callback wasn't delivered while the compiler was running"
+        );
+        assert_eq!(messages, 1);
+        assert!(output.stderr_raw.is_empty());
+        assert!(output.diagnostics.is_empty());
+        std::fs::remove_file(ack).unwrap();
+    }
 }

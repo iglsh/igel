@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Mutex, OnceLock};
 
-pub const EMBEDDED_HYPRC_ENV: &str = "IGEL_HYPRC";
+pub const EMBEDDED_URC_ENV: &str = "IGEL_URC";
 
 #[derive(Debug, Clone)]
 pub struct Toolchain {
@@ -24,8 +24,8 @@ pub struct Toolchain {
     pub sysroot: Option<PathBuf>,
     /// rustc-runified, when it runs in place of `rustc` (`exec` is then its path).
     pub runified: Option<crate::runified::Driver>,
-    /// hyprc, when it runs in place of `rustc`.
-    pub hyprc: bool,
+    /// urc, when it runs in place of `rustc`.
+    pub urc: bool,
     probe_key: String,
     identity: String,
 }
@@ -143,7 +143,7 @@ impl Toolchain {
             version,
             sysroot,
             runified: None,
-            hyprc: false,
+            urc: false,
             probe_key: probe.key.clone(),
             identity: String::new(),
         };
@@ -169,6 +169,7 @@ impl Toolchain {
     }
 
     fn compute_identity(&self) -> String {
+        let _timing = crate::timing::phase("compiler identity");
         let mut out = String::new();
         out.push_str("rustc=");
         out.push_str(&self.rustc.to_string_lossy());
@@ -188,8 +189,44 @@ impl Toolchain {
         if let Some(d) = &self.runified {
             out.push_str(&format!("runified={} {}\n", d.version, d.digest));
         }
-        if self.hyprc {
-            out.push_str("compiler=hyprc\n");
+        if self.urc {
+            out.push_str("compiler=urc\n");
+            // Local compiler builds share a version string. Include the actual
+            // executable so compiler fixes cannot reuse stale checked artifacts.
+            out.push_str(&format!(
+                "urc={} {}\n",
+                self.exec.display(),
+                compiler_digest(
+                    &self.exec,
+                    &crate::settings::igel_home().join("cache/compiler-digests.json")
+                )
+                .unwrap_or_else(|_| "missing".into()),
+            ));
+            // Bundled std/proc_macro sources are loaded at compile time, rather
+            // than embedded in the executable. Editing them must invalidate
+            // native executables and remembered successful test results too.
+            if let Ok(result) = self
+                .rustc_command(false)
+                .args(["--print", "urc-library-roots"])
+                .output()
+                && result.status.success()
+            {
+                let roots = String::from_utf8_lossy(&result.stdout);
+                let mut roots: Vec<_> = roots
+                    .lines()
+                    .map(PathBuf::from)
+                    .filter(|p| p.is_dir())
+                    .collect();
+                roots.sort();
+                roots.dedup();
+                for root in roots {
+                    out.push_str(&format!(
+                        "urc-library={} {}\n",
+                        root.display(),
+                        library_sources_digest(&root)
+                    ));
+                }
+            }
         }
         for (label, tool) in [
             ("wrapper", &self.wrapper),
@@ -217,12 +254,31 @@ impl Toolchain {
     /// or shipped with the toolchain (`<sysroot>/bin/`).
     pub fn with_compiler(mut self, choice: crate::runified::Choice) -> Result<Toolchain, String> {
         use crate::runified::{self, Choice, Driver};
-        if choice == Choice::Hyprc {
-            self.hyprc = true;
-            if let Some(p) = find_hyprc() {
-                self.exec = p;
-            } else if let Ok(exe) = std::env::current_exe() {
-                self.exec = exe;
+        if choice == Choice::URC {
+            self.urc = true;
+            // Host dependencies run from their own source directories. Keep
+            // the workspace's resolved compiler when a dependency ships a
+            // rust-toolchain.toml that would redirect a rustup proxy.
+            self.rustc = self.exec.clone();
+            let embedded = std::env::current_exe()
+                .map_err(|e| format!("cannot locate Igel's embedded urc compiler: {e}"))?;
+            self.exec = urc_executable(std::env::var_os("URC").as_deref(), &embedded)?;
+            if let Some(root) = std::env::var_os("IGEL_URC_SYSROOT") {
+                let root = std::fs::canonicalize(&root)
+                    .map_err(|error| format!("cannot open IGEL_URC_SYSROOT: {error}"))?;
+                let interface = root
+                    .join("lib/rustlib")
+                    .join(&self.host)
+                    .join("lib/libstd.rmeta");
+                if !std::fs::read_to_string(&interface)
+                    .is_ok_and(|text| text.starts_with("URC_META"))
+                {
+                    return Err(format!(
+                        "IGEL_URC_SYSROOT has no urc std interface at `{}`",
+                        interface.display()
+                    ));
+                }
+                self.sysroot = Some(root);
             }
             self.identity = self.compute_identity();
             return Ok(self);
@@ -310,8 +366,8 @@ impl Toolchain {
         for extra in &chain[1..] {
             cmd.arg(extra);
         }
-        if self.hyprc {
-            cmd.env(EMBEDDED_HYPRC_ENV, "1");
+        if self.urc {
+            cmd.env(EMBEDDED_URC_ENV, "1");
             if let Some(sysroot) = &self.sysroot {
                 cmd.arg("--sysroot").arg(sysroot);
             }
@@ -320,6 +376,41 @@ impl Toolchain {
             crate::runified::find_libraries_in(&mut cmd, sysroot);
         }
         cmd
+    }
+
+    pub fn supports_urc_native_batch(&self) -> bool {
+        self.supports_urc_capability("batch-native-v1")
+    }
+
+    pub fn supports_urc_batch(&self) -> bool {
+        self.supports_urc_capability("batch-check-v1")
+    }
+
+    pub fn supports_urc_dep_info(&self) -> bool {
+        static COMPLETE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *COMPLETE.get_or_init(|| self.supports_urc_capability("complete-dep-info-v1"))
+    }
+
+    fn supports_urc_capability(&self, capability: &str) -> bool {
+        if !self.urc || self.wrapper.is_some() || self.workspace_wrapper.is_some() {
+            return false;
+        }
+        if let Some(current) = std::env::current_exe()
+            .ok()
+            .and_then(|path| path.canonicalize().ok())
+            && Some(current) == self.exec.canonicalize().ok()
+        {
+            return true;
+        }
+        self.rustc_command(false)
+            .args(["--print", "urc-capabilities"])
+            .output()
+            .is_ok_and(|output| {
+                output.status.success()
+                    && String::from_utf8_lossy(&output.stdout)
+                        .lines()
+                        .any(|line| line == capability)
+            })
     }
 
     pub fn host_rustc_command(&self, workspace_member: bool) -> Command {
@@ -337,6 +428,47 @@ impl Toolchain {
         }
         cmd
     }
+}
+
+fn library_sources_digest(root: &Path) -> String {
+    fn collect(dir: &Path, paths: &mut Vec<PathBuf>) {
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    collect(&path, paths);
+                } else if path
+                    .extension()
+                    .is_some_and(|e| e == "rs" || e == "c" || e == "h" || e == "rmeta")
+                {
+                    paths.push(path);
+                }
+            }
+        }
+    }
+    let mut paths = Vec::new();
+    collect(root, &mut paths);
+    paths.sort();
+    let mut hash = blake3::Hasher::new();
+    for path in paths {
+        hash.update(
+            path.strip_prefix(root)
+                .unwrap_or(&path)
+                .as_os_str()
+                .as_encoded_bytes(),
+        );
+        hash.update(b"\0");
+        match std::fs::read(&path) {
+            Ok(bytes) => {
+                hash.update(&(bytes.len() as u64).to_le_bytes());
+                hash.update(&bytes);
+            }
+            Err(_) => {
+                hash.update(b"unreadable\0");
+            }
+        }
+    }
+    hash.finalize().to_hex().to_string()
 }
 
 pub fn parse_rust_version(s: &str) -> Option<semver::Version> {
@@ -395,8 +527,8 @@ pub fn find_program(program: &Path) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-pub fn find_hyprc() -> Option<PathBuf> {
-    if let Ok(p) = std::env::var("HYPRC") {
+pub fn find_urc() -> Option<PathBuf> {
+    if let Ok(p) = std::env::var("URC") {
         let pb = PathBuf::from(p);
         if pb.is_file() {
             return Some(pb);
@@ -404,13 +536,27 @@ pub fn find_hyprc() -> Option<PathBuf> {
     }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            let candidate = dir.join(exe_name("hyprc"));
+            let candidate = dir.join(exe_name("urc"));
             if candidate.is_file() {
                 return Some(candidate);
             }
         }
     }
-    find_program(Path::new("hyprc"))
+    find_program(Path::new("urc"))
+}
+
+fn urc_executable(
+    explicit: Option<&std::ffi::OsStr>,
+    embedded: &Path,
+) -> Result<PathBuf, String> {
+    if let Some(explicit) = explicit {
+        let path = Path::new(explicit);
+        return find_program(path)
+            .ok_or_else(|| format!("URC compiler `{}` was not found", path.display()));
+    }
+    // Igel ships its compiler in this executable. A sibling or PATH binary can
+    // belong to an older build; using it silently discards compiler fixes.
+    Ok(embedded.to_path_buf())
 }
 
 pub fn program_fingerprint(program: &Path) -> String {
@@ -451,6 +597,83 @@ fn driver_fingerprint(sysroot: &Path) -> String {
     }
     parts.sort();
     parts.join(",")
+}
+
+/// Keep the content digest while Unix file identity and change time are intact.
+/// Unlike size+mtime, ctime also catches in-place writes that restore mtime.
+/// Platforms/filesystems without a precise change time rehash on every call.
+fn compiler_digest(program: &Path, cache: &Path) -> std::io::Result<String> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(program)?;
+    let metadata = file.metadata()?;
+    #[cfg(unix)]
+    let key = {
+        use std::os::unix::fs::MetadataExt;
+        (metadata.ctime_nsec() != 0).then(|| {
+            format!(
+                "v1|{}|{}|{}|{}|{}:{}|{}:{}",
+                program.display(),
+                metadata.dev(),
+                metadata.ino(),
+                metadata.len(),
+                metadata.mtime(),
+                metadata.mtime_nsec(),
+                metadata.ctime(),
+                metadata.ctime_nsec()
+            )
+        })
+    };
+    #[cfg(not(unix))]
+    let key: Option<String> = {
+        let _ = metadata;
+        None
+    };
+    let load = || -> HashMap<String, String> {
+        std::fs::read(cache)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default()
+    };
+    if let Some(key) = &key
+        && let Some(digest) = load().get(key)
+        && digest.len() == 64
+        && digest.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return Ok(digest.clone());
+    }
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    let digest = crate::hash::blake3_bytes(&bytes);
+    if let Some(key) = key {
+        // Only cache completed, stable reads; a concurrent rewrite must never
+        // associate a partial digest with the resulting file's metadata.
+        #[cfg(unix)]
+        let stable = {
+            use std::os::unix::fs::MetadataExt;
+            let after = file.metadata()?;
+            metadata.len() == after.len()
+                && metadata.ctime() == after.ctime()
+                && metadata.ctime_nsec() == after.ctime_nsec()
+        };
+        #[cfg(not(unix))]
+        let stable = false;
+        if stable {
+            let _guard = PROBE_LOCK.lock().unwrap();
+            let mut entries = load();
+            entries.insert(key, digest.clone());
+            while entries.len() > 64 {
+                let key = entries.keys().next().unwrap().clone();
+                entries.remove(&key);
+            }
+            if let Some(dir) = cache.parent()
+                && let Ok(text) = serde_json::to_vec(&entries)
+            {
+                let _ = std::fs::create_dir_all(dir);
+                let _ = crate::fsutil::write_atomic(cache, &text);
+            }
+        }
+    }
+    Ok(digest)
 }
 
 /// Cached by path, size and mtime: starting a C compiler costs more than a no-op build.
@@ -719,12 +942,6 @@ impl TargetInfo {
         let arg = target
             .map(str::to_string)
             .unwrap_or_else(|| tc.host.clone());
-        let key = format!("{}|{arg}|{}", tc.exec.display(), rustflags.join("\x1f"));
-        let cache = TARGET_CACHE.get_or_init(Default::default);
-        if let Some(hit) = cache.lock().unwrap().get(&key) {
-            return hit.clone();
-        }
-
         let is_spec = arg.ends_with(".json");
         let (name, spec_hash) = if is_spec {
             (
@@ -738,26 +955,41 @@ impl TargetInfo {
             (arg.clone(), None)
         };
 
-        let run = |flags: &[String]| -> Option<String> {
-            let mut cmd = Command::new(&tc.exec);
-            cmd.arg("--print=cfg").arg("--target").arg(&arg).args(flags);
-            let out = cmd.output().ok()?;
-            out.status
-                .success()
-                .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+        // Alternate compilers can report different features from their host
+        // rustc. Never reuse its cached cfg output (or an older urc build's).
+        let compiler_key = if tc.urc || tc.runified.is_some() {
+            crate::hash::blake3_bytes(tc.identity.as_bytes())
+        } else {
+            tc.probe_key.clone()
         };
         let probe_cfg_key = format!(
             "{arg}|{}|{}",
             spec_hash.as_deref().unwrap_or(""),
             rustflags.join("\x1f")
         );
+        let key = format!("{compiler_key}|{probe_cfg_key}");
+        let cache = TARGET_CACHE.get_or_init(Default::default);
+        if let Some(hit) = cache.lock().unwrap().get(&key) {
+            return hit.clone();
+        }
+
+        let run = |flags: &[String]| -> Option<String> {
+            // This also supplies the embedded compiler's dispatch marker,
+            // sysroot and any runtime library paths needed by the driver.
+            let mut cmd = tc.rustc_command(false);
+            cmd.arg("--print=cfg").arg("--target").arg(&arg).args(flags);
+            let out = cmd.output().ok()?;
+            out.status
+                .success()
+                .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+        };
         let probes = ProbeCache::open(&probe_cache_path());
-        let text = match probes.cfg(&tc.probe_key, &probe_cfg_key) {
+        let text = match probes.cfg(&compiler_key, &probe_cfg_key) {
             Some(text) => text,
             None => {
                 let text = run(rustflags).or_else(|| run(&[])).unwrap_or_default();
                 if !text.is_empty() {
-                    probes.remember_cfg(&tc.probe_key, &probe_cfg_key, &text);
+                    probes.remember_cfg(&compiler_key, &probe_cfg_key, &text);
                 }
                 text
             }
@@ -928,6 +1160,47 @@ mod tests {
     use super::*;
 
     #[test]
+    fn bundled_library_edits_and_removals_change_the_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("std.rs");
+        std::fs::write(&source, "pub fn value()->u32 {42}").unwrap();
+        let before = library_sources_digest(dir.path());
+        std::fs::write(&source, "pub fn value()->u32 {43}").unwrap();
+        let after = library_sources_digest(dir.path());
+        assert_ne!(before, after);
+        std::fs::write(dir.path().join("notes.txt"), "ignored").unwrap();
+        assert_eq!(after, library_sources_digest(dir.path()));
+        std::fs::remove_file(source).unwrap();
+        assert_ne!(after, library_sources_digest(dir.path()));
+        let interface = dir.path().join("libstd.rmeta");
+        std::fs::write(&interface, "URC_META\ncfg=first\n").unwrap();
+        let before = library_sources_digest(dir.path());
+        std::fs::write(&interface, "URC_META\ncfg=other\n").unwrap();
+        assert_ne!(before, library_sources_digest(dir.path()));
+    }
+
+    #[test]
+    fn urc_defaults_to_embedded_compiler_even_with_an_old_sibling() {
+        let dir = tempfile::tempdir().unwrap();
+        let embedded = dir.path().join(exe_name("igl"));
+        let sibling = dir.path().join(exe_name("urc"));
+        std::fs::write(&embedded, "current Igel with embedded urc").unwrap();
+        std::fs::write(&sibling, "old standalone compiler").unwrap();
+        assert_eq!(urc_executable(None, &embedded).unwrap(), embedded);
+        assert_eq!(
+            urc_executable(Some(sibling.as_os_str()), &embedded).unwrap(),
+            sibling
+        );
+        assert!(
+            urc_executable(
+                Some(dir.path().join("missing-compiler").as_os_str()),
+                &embedded
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
     fn rust_versions_parse_and_compare() {
         assert_eq!(
             parse_rust_version("1.85"),
@@ -974,6 +1247,34 @@ mod tests {
             cfg!(unix),
             "host cfg disagrees with how Igel itself was built"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn alternate_compiler_cfg_probe_dispatches_and_has_its_own_cache() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let driver = dir.path().join("compiler");
+        std::fs::write(
+            &driver,
+            "#!/bin/sh\nif [ \"${IGEL_URC-}\" = 1 ]; then\n  printf 'unix\\ntarget_feature=\"urc_only\"\\n'\nelse\n  printf 'unix\\ntarget_feature=\"host_only\"\\n'\nfi\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&driver, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut tc = global().clone();
+        tc.exec = driver.clone();
+        tc.wrapper = None;
+        tc.workspace_wrapper = None;
+        tc.probe_key = driver.display().to_string();
+        tc.identity = tc.compute_identity();
+        let host = TargetInfo::query(&tc, None, &[]);
+        assert!(host.matches("cfg(target_feature = \"host_only\")"));
+        tc.urc = true;
+        tc.identity = tc.compute_identity();
+        let target = TargetInfo::query(&tc, None, &[]);
+        assert!(target.matches("cfg(unix)"));
+        assert!(target.matches("cfg(target_feature = \"urc_only\")"));
+        assert!(!target.matches("cfg(target_feature = \"host_only\")"));
     }
 
     #[test]
@@ -1094,6 +1395,63 @@ mod tests {
             ws.compute_identity(),
             "RUSTC_WRAPPER and RUSTC_WORKSPACE_WRAPPER must not share artifacts"
         );
+    }
+
+    #[test]
+    fn urc_identity_tracks_content_even_with_the_same_size_and_timestamp() {
+        let dir = tempfile::tempdir().unwrap();
+        let compiler = dir.path().join(exe_name("urc"));
+        std::fs::write(&compiler, b"compiler one").unwrap();
+        let modified = std::fs::metadata(&compiler).unwrap().modified().unwrap();
+        let mut tc = global().clone();
+        tc.urc = true;
+        tc.exec = compiler.clone();
+        let before = tc.compute_identity();
+        std::fs::write(&compiler, b"compiler two").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&compiler)
+            .unwrap()
+            .set_times(std::fs::FileTimes::new().set_modified(modified))
+            .unwrap();
+        assert_ne!(before, tc.compute_identity());
+        tc.urc = false;
+        let rustc_identity = tc.compute_identity();
+        std::fs::write(&compiler, b"compiler new").unwrap();
+        assert_eq!(rustc_identity, tc.compute_identity());
+    }
+
+    #[test]
+    fn compiler_digest_cache_detects_restored_mtime_and_replacement() {
+        let dir = tempfile::tempdir().unwrap();
+        let compiler = dir.path().join("compiler");
+        let cache = dir.path().join("digests.json");
+        std::fs::write(&compiler, b"compiler one").unwrap();
+        let modified = std::fs::metadata(&compiler).unwrap().modified().unwrap();
+        let first = compiler_digest(&compiler, &cache).unwrap();
+        assert_eq!(first, compiler_digest(&compiler, &cache).unwrap());
+        std::fs::write(&compiler, b"compiler two").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&compiler)
+            .unwrap()
+            .set_times(std::fs::FileTimes::new().set_modified(modified))
+            .unwrap();
+        let second = compiler_digest(&compiler, &cache).unwrap();
+        assert_ne!(first, second);
+        let replacement = dir.path().join("replacement");
+        std::fs::write(&replacement, b"compiler new").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&replacement)
+            .unwrap()
+            .set_times(std::fs::FileTimes::new().set_modified(modified))
+            .unwrap();
+        std::fs::rename(replacement, &compiler).unwrap();
+        let third = compiler_digest(&compiler, &cache).unwrap();
+        assert_ne!(second, third);
+        std::fs::write(&cache, "invalid json").unwrap();
+        assert_eq!(third, compiler_digest(&compiler, &cache).unwrap());
     }
 
     #[test]

@@ -465,6 +465,10 @@ pub fn native_tools_identity() -> &'static str {
             out.push_str(&version);
             out.push('\n');
         }
+        // Native build scripts sometimes suppress cc's cargo metadata (ring
+        // does), so their declared rerun variables omit the archiver. Include
+        // target-specific tools and flags even when the script forgot them.
+        out.push_str(&native_environment_identity(std::env::vars_os()));
         if cfg!(target_os = "macos") {
             let developer_dir = std::env::var_os("DEVELOPER_DIR")
                 .map(PathBuf::from)
@@ -478,6 +482,72 @@ pub fn native_tools_identity() -> &'static str {
         }
         out
     })
+}
+
+fn native_environment_identity(
+    vars: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+) -> String {
+    const KEYS: &[&str] = &[
+        "CC",
+        "CXX",
+        "CPP",
+        "AR",
+        "RANLIB",
+        "LD",
+        "NM",
+        "STRIP",
+        "OBJCOPY",
+        "CFLAGS",
+        "CXXFLAGS",
+        "CPPFLAGS",
+        "ARFLAGS",
+        "RANLIBFLAGS",
+        "LDFLAGS",
+        "PKG_CONFIG",
+        "PKG_CONFIG_PATH",
+        "PKG_CONFIG_LIBDIR",
+        "PKG_CONFIG_SYSROOT_DIR",
+        "BINDGEN_EXTRA_CLANG_ARGS",
+        "SDKROOT",
+        "CMAKE_TOOLCHAIN_FILE",
+        "CC_SHELL_ESCAPED_FLAGS",
+    ];
+    let mut vars: Vec<_> = vars
+        .into_iter()
+        .filter(|(key, _)| {
+            let key = key.to_string_lossy();
+            KEYS.iter().any(|base| {
+                key == *base
+                    || key.starts_with(&format!("{base}_"))
+                    || key == format!("HOST_{base}")
+                    || key == format!("TARGET_{base}")
+            }) || (key.starts_with("CARGO_TARGET_") && key.ends_with("_LINKER"))
+        })
+        .collect();
+    vars.sort();
+    let mut out = String::new();
+    for (key, value) in vars {
+        out.push_str(&format!(
+            "native-env:{}={}\n",
+            key.to_string_lossy(),
+            value.to_string_lossy()
+        ));
+        let name = key.to_string_lossy();
+        if ["CC", "CXX", "AR", "RANLIB", "LD", "NM", "STRIP", "OBJCOPY"]
+            .iter()
+            .any(|tool| {
+                name == *tool
+                    || name.starts_with(&format!("{tool}_"))
+                    || name == format!("HOST_{tool}")
+                    || name == format!("TARGET_{tool}")
+            })
+        {
+            let path = PathBuf::from(&value);
+            out.push_str(&igel_common::toolchain::program_fingerprint(&path));
+            out.push('\n');
+        }
+    }
+    out
 }
 
 /// `/usr/bin/cc` is a shim: fingerprint the real `clang` and SDK (without starting `xcrun`).
@@ -518,6 +588,19 @@ fn apple_developer_identity(developer_dir: &Path, sdkroot: Option<&Path>) -> Str
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn native_inputs_include_target_tools_and_flags_without_script_declarations() {
+        let make = |ar: &str, flags: &str| {
+            native_environment_identity([
+                ("AR_aarch64_unknown_linux_gnu".into(), ar.into()),
+                ("CFLAGS_aarch64_unknown_linux_gnu".into(), flags.into()),
+                ("IGNORED_TEST_VALUE".into(), "unrelated".into()),
+            ])
+        };
+        assert_ne!(make("ar", "-O2"), make("llvm-ar", "-O2"));
+        assert_ne!(make("ar", "-O2"), make("ar", "-O3"));
+        assert!(!make("ar", "-O2").contains("IGNORED_TEST_VALUE"));
+    }
 
     #[test]
     fn read_files_are_recorded_relative_to_the_package() {

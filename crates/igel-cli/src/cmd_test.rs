@@ -1703,7 +1703,7 @@ fn may_hold_doctests(text: &str) -> bool {
     })
 }
 
-fn has_doctests(lib_source: &std::path::Path) -> bool {
+pub(crate) fn has_doctests(lib_source: &std::path::Path) -> bool {
     fn scan(dir: &std::path::Path) -> bool {
         let Ok(entries) = std::fs::read_dir(dir) else {
             return false;

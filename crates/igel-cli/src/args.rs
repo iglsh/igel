@@ -280,13 +280,13 @@ pub struct CommonArgs {
     #[arg(long, value_name = "TRIPLE", help_heading = "Compilation Options")]
     pub target: Option<String>,
 
-    /// Compiler to use (`rustc` [default], `runified`, or experimental `hyprc`)
+    /// Compiler to use (`rustc` [default], `runified`, or experimental `urc`)
     #[arg(long, value_name = "COMPILER", help_heading = "Compilation Options")]
     pub compiler: Option<String>,
 
-    /// Use the experimental hyprc compiler
-    #[arg(long = "experimental-hyprc", help_heading = "Compilation Options")]
-    pub experimental_hyprc: bool,
+    /// Use the experimental urc compiler
+    #[arg(long = "experimental-urc", help_heading = "Compilation Options")]
+    pub experimental_urc: bool,
 
     /// Number of parallel jobs (default: number of CPUs)
     #[arg(

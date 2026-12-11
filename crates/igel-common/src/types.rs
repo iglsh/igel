@@ -409,6 +409,10 @@ impl TargetKind {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct UnitExtras {
+    /// Incompatible metadata formats must never share output filenames.
+    pub compiler_backend: Option<String>,
+    /// Compiler/profile/dependency configuration, assigned in dependency order.
+    pub artifact_context: Option<String>,
     /// Compiled for the host (build script deps, proc-macros): never gets `--target`.
     pub for_host: bool,
     pub profile: Option<Profile>,
@@ -451,6 +455,13 @@ pub struct CompilationUnit {
 }
 
 impl CompilationUnit {
+    /// Host tools and rustdoc dependency copies use rustc even in a urc build.
+    pub fn uses_urc(&self, selected: bool) -> bool {
+        selected
+            && self.ext.compiler_backend.as_deref() != Some("rustc")
+            && !((self.crate_type == CrateType::ProcMacro || self.ext.for_host) && !self.check_only)
+    }
+
     pub fn rustc_crate_name(&self) -> String {
         if self.target_name.is_empty() {
             self.crate_id.crate_name_normalized()
@@ -481,6 +492,10 @@ impl CompilationUnit {
     pub fn metadata_hash(&self) -> String {
         use crate::hash::HashBuilder;
         let mut hb = HashBuilder::new();
+        hb.update(b"unit-metadata-v2\0");
+        if let Some(context) = &self.ext.artifact_context {
+            hb.update(context.as_bytes());
+        }
         hb.update(self.crate_id.name.as_bytes());
         hb.update(self.crate_id.version.to_string().as_bytes());
         // The same name and version from two sources are different crates.
@@ -500,6 +515,10 @@ impl CompilationUnit {
             b"target"
         });
         hb.update(if self.check_only { b"check" } else { b"full" });
+        if let Some(backend) = &self.ext.compiler_backend {
+            hb.update(b"\0compiler=");
+            hb.update(backend.as_bytes());
+        }
         hb.update(self.rustc_crate_name().as_bytes());
         hb.update(self.meta.name.as_bytes());
         hb.update(self.kind.as_str().as_bytes());
@@ -518,6 +537,20 @@ impl CompilationUnit {
         if let Some(spec) = &self.ext.target_spec {
             hb.update(b"\0spec=");
             hb.update(spec.as_bytes());
+        }
+        for flag in &self.ext.rustflags {
+            hb.update(b"\0flag=");
+            hb.update(flag.as_bytes());
+        }
+        if let Some(linker) = &self.ext.linker {
+            hb.update(b"\0linker=");
+            hb.update(linker.as_bytes());
+        }
+        for (key, value) in &self.ext.env {
+            hb.update(b"\0env=");
+            hb.update(key.as_bytes());
+            hb.update(b"=");
+            hb.update(value.as_bytes());
         }
         let hash = hb.finish_blake3();
         hash[..16].to_string()
@@ -909,6 +942,16 @@ mod unit_tests {
         example.kind = TargetKind::Example;
         assert_ne!(plain.metadata_hash(), harness.metadata_hash());
         assert_ne!(plain.metadata_hash(), example.metadata_hash());
+    }
+
+    #[test]
+    fn compiler_formats_have_distinct_artifact_names() {
+        let mut rustc = base();
+        rustc.ext.compiler_backend = Some("rustc".into());
+        let mut urc = rustc.clone();
+        urc.ext.compiler_backend = Some("urc".into());
+        assert_ne!(rustc.metadata_hash(), urc.metadata_hash());
+        assert_ne!(base().metadata_hash(), rustc.metadata_hash());
     }
 
     #[test]

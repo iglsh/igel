@@ -2,6 +2,7 @@
 
 pub mod executor;
 pub mod hints;
+mod urc_batch;
 pub mod inputs;
 pub mod pipeline;
 pub mod progress;
