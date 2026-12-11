@@ -792,7 +792,13 @@ fn shared_native_builds_isolate_binary_exports_and_do_not_cache_failed_links() {
     // either binary or any successful target-library cache entry.
     let second = root.join("second/src/main.rs");
     let good = std::fs::read_to_string(&second).unwrap();
-    std::fs::write(&second,format!("{good}\n#[link(name=\"urc_missing_native_peer\",kind=\"static\")] extern \"C\" {{}}\n")).unwrap();
+    std::fs::write(
+        &second,
+        format!(
+            "{good}\n#[link(name=\"urc_missing_native_peer\",kind=\"static\")] extern \"C\" {{}}\n"
+        ),
+    )
+    .unwrap();
     let build = || {
         Command::new(env!("CARGO_BIN_EXE_igl"))
             .current_dir(root)
@@ -1714,7 +1720,11 @@ panic = "abort"
         "[package]\nname = \"helper\"\nversion = \"0.0.0\"\nedition = \"2021\"\n",
     )
     .unwrap();
-    std::fs::write(root.join("helper/src/lib.rs"), "pub fn message() -> &'static str { \"host tool ran\" }").unwrap();
+    std::fs::write(
+        root.join("helper/src/lib.rs"),
+        "pub fn message() -> &'static str { \"host tool ran\" }",
+    )
+    .unwrap();
     std::fs::write(
         root.join("build.rs"),
         "fn main() { println!(\"cargo::rustc-env=HOST_RESULT={}\", helper::message()); }",
@@ -1732,7 +1742,11 @@ panic = "abort"
         .args(["run", "--release", "--compiler", "urc", "--offline"])
         .output()
         .unwrap();
-    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
     assert_eq!(String::from_utf8_lossy(&result.stdout), "host tool ran\n");
 }
 
@@ -1769,17 +1783,24 @@ crate-type = ["rlib", "cdylib", "staticlib"]
                 .args(["run", "--compiler", "urc", "--offline"])
                 .output()
                 .unwrap();
-            assert!(run.status.success(), "batch={batch}: {}", String::from_utf8_lossy(&run.stderr));
+            assert!(
+                run.status.success(),
+                "batch={batch}: {}",
+                String::from_utf8_lossy(&run.stderr)
+            );
             assert_eq!(run.stdout, b"42\n");
         }
 
         let dependencies = root.join(".igel/target/debug/deps");
         for extension in ["a", "dylib", "rlib", "rmeta"] {
-            assert!(std::fs::read_dir(&dependencies).unwrap().any(|entry| {
-                let name = entry.unwrap().file_name();
-                let name = name.to_string_lossy();
-                name.starts_with("libmixed-") && name.ends_with(&format!(".{extension}"))
-            }), "batch={batch}: missing {extension}");
+            assert!(
+                std::fs::read_dir(&dependencies).unwrap().any(|entry| {
+                    let name = entry.unwrap().file_name();
+                    let name = name.to_string_lossy();
+                    name.starts_with("libmixed-") && name.ends_with(&format!(".{extension}"))
+                }),
+                "batch={batch}: missing {extension}"
+            );
         }
     }
 }

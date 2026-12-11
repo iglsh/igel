@@ -1913,7 +1913,10 @@ fn path_patch_survives_resolution_through_a_registry_dependency() {
     project.ok(&["build"]);
     project.ok(&["build", "--offline", "--locked"]);
     let lock = project.read("Cargo.lock");
-    assert!(lock.contains("name = \"bar\"\nversion = \"1.1.0\""), "{lock}");
+    assert!(
+        lock.contains("name = \"bar\"\nversion = \"1.1.0\""),
+        "{lock}"
+    );
 }
 
 fn write_index(reg: &Path, index: &std::collections::BTreeMap<String, String>) {

@@ -135,9 +135,17 @@ struct Locals {
 
 impl Locals {
     fn add_resolved_paths(&mut self, resolved: &ResolvedGraph) -> Result<()> {
-        let mut paths: Vec<_> = resolved.packages.values().filter_map(|package| {
-            if let PackageSource::Path(path) = &package.source { Some(path) } else { None }
-        }).collect();
+        let mut paths: Vec<_> = resolved
+            .packages
+            .values()
+            .filter_map(|package| {
+                if let PackageSource::Path(path) = &package.source {
+                    Some(path)
+                } else {
+                    None
+                }
+            })
+            .collect();
         paths.sort_unstable();
         for path in paths {
             self.add(path.clone(), None)?;
@@ -493,11 +501,13 @@ fn resolution_inputs(ws: &Workspace, locals: &Locals) -> String {
     }
     let mut paths: Vec<PathBuf> = vec![ws.manifest_path()];
     paths.extend(locals.list.iter().map(|m| m.manifest_path.clone()));
-    paths.extend(
-        ws.patches.entries().iter().filter_map(|entry| {
-            entry.spec.path.as_ref().map(|path| igel_common::manifest_file::manifest_in(path))
-        }),
-    );
+    paths.extend(ws.patches.entries().iter().filter_map(|entry| {
+        entry
+            .spec
+            .path
+            .as_ref()
+            .map(|path| igel_common::manifest_file::manifest_in(path))
+    }));
     paths.extend(ws.cargo_config.files.iter().cloned());
     paths.push(ws.root().join(igel_common::settings::PROJECT_FILE));
     paths.sort();
@@ -2638,14 +2648,8 @@ pub fn plan(ws: &Workspace, req: &Request) -> Result<Plan> {
             let unit = &mut graph.node_mut(id).unit;
             let host_rustc =
                 (unit.crate_type == CrateType::ProcMacro || unit.ext.for_host) && !unit.check_only;
-            unit.ext.compiler_backend = Some(
-                if urc && !host_rustc {
-                    "urc"
-                } else {
-                    "rustc"
-                }
-                .into(),
-            );
+            unit.ext.compiler_backend =
+                Some(if urc && !host_rustc { "urc" } else { "rustc" }.into());
         }
     }
     // rustdoc uses rustc internally and cannot consume urc's source-backed

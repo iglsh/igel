@@ -238,7 +238,14 @@ fn expand(pkg: &PackageView, st: &mut State, weak_activates: bool) {
                 continue;
             }
             if let Some((dep, sub)) = feature.split_once('/') {
-                apply_dep_feature(st, &optional, &explicit_dep_syntax, dep, sub, weak_activates);
+                apply_dep_feature(
+                    st,
+                    &optional,
+                    &explicit_dep_syntax,
+                    dep,
+                    sub,
+                    weak_activates,
+                );
                 continue;
             }
 

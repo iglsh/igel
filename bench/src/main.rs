@@ -483,14 +483,7 @@ mod cli_tests {
         for (args, expected) in [
             (vec!["igel-bench", "run"], tool::Compiler::Rustc),
             (
-                vec![
-                    "igel-bench",
-                    "run",
-                    "--suite",
-                    "full",
-                    "--compiler",
-                    "urc",
-                ],
+                vec!["igel-bench", "run", "--suite", "full", "--compiler", "urc"],
                 tool::Compiler::URC,
             ),
         ] {

@@ -545,10 +545,7 @@ pub fn find_urc() -> Option<PathBuf> {
     find_program(Path::new("urc"))
 }
 
-fn urc_executable(
-    explicit: Option<&std::ffi::OsStr>,
-    embedded: &Path,
-) -> Result<PathBuf, String> {
+fn urc_executable(explicit: Option<&std::ffi::OsStr>, embedded: &Path) -> Result<PathBuf, String> {
     if let Some(explicit) = explicit {
         let path = Path::new(explicit);
         return find_program(path)

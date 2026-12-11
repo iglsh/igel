@@ -2,12 +2,12 @@
 
 pub mod executor;
 pub mod hints;
-mod urc_batch;
 pub mod inputs;
 pub mod pipeline;
 pub mod progress;
 pub mod schedule;
 pub mod tokens;
+mod urc_batch;
 
 pub use executor::BuildExecutor;
 pub use pipeline::PipelineEvent;

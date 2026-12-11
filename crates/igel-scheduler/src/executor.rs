@@ -3664,7 +3664,10 @@ pub fn with_cargo_env(
         )
 }
 
-fn codegen_profile<'a>(unit: &'a CompilationUnit, profile: &'a Profile) -> std::borrow::Cow<'a, Profile> {
+fn codegen_profile<'a>(
+    unit: &'a CompilationUnit,
+    profile: &'a Profile,
+) -> std::borrow::Cow<'a, Profile> {
     let effective = unit.effective_profile(profile);
     // Cargo uses unwind for host tools and their dependencies, including
     // build scripts and proc-macros, and for test harnesses.
