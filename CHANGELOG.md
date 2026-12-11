@@ -276,6 +276,14 @@ The first test release for the 2027 line, against the 0.1.0 preview.
   suite runs faster (Igel's: no fixed sleeps, a Nagle stall in a test server
   gone).
 
+### Known limitations
+
+- URC is experimental. It lacks full Rust ownership and lifetime checking.
+- The 40-target build matrix used repaired local i686 Linux GNU, SPARC64 and
+  Windows GNU SDKs. Those SDK archives still need regeneration for automatic
+  download. Big-endian PowerPC64 and SPARC64 also require target GNU linkers.
+  The matrix ran the native macOS and two WASI executables.
+
 ## [0.1.0] - 2026-09-29
 
 The preview release: a Cargo-compatible build system and package manager for
