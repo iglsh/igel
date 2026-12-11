@@ -1886,6 +1886,36 @@ fn local_registry(crates: &[RegistryCrate]) -> tempfile::TempDir {
     reg
 }
 
+#[test]
+fn path_patch_survives_resolution_through_a_registry_dependency() {
+    let registry = local_registry(&[("foo", "1.0.0", &[("bar", "^1")])]);
+    let project = registry_app("\"1\"");
+    project.write(
+        "Cargo.toml",
+        &format!(
+            "{}\n[patch.crates-io]\nbar = {{ path = \"bar-fork\" }}\n",
+            project.read("Cargo.toml")
+        ),
+    );
+    project.write("src/main.rs", "fn main() { foo::f(); }");
+    project.write(
+        "bar-fork/Cargo.toml",
+        "[package]\nname = \"bar\"\nversion = \"1.1.0\"\nedition = \"2021\"\n",
+    );
+    project.write("bar-fork/src/lib.rs", "");
+    project.write(
+        ".cargo/config.toml",
+        &format!(
+            "[source.crates-io]\nreplace-with = \"local\"\n[source.local]\nlocal-registry = {:?}\n",
+            registry.path()
+        ),
+    );
+    project.ok(&["build"]);
+    project.ok(&["build", "--offline", "--locked"]);
+    let lock = project.read("Cargo.lock");
+    assert!(lock.contains("name = \"bar\"\nversion = \"1.1.0\""), "{lock}");
+}
+
 fn write_index(reg: &Path, index: &std::collections::BTreeMap<String, String>) {
     for (name, lines) in index {
         let dir = match name.len() {
@@ -5320,6 +5350,30 @@ fn graph_units_lists_the_build_plan_with_keys_and_cache_state() {
     let units = after["units"].as_array().unwrap();
     assert!(units.iter().all(|u| u["cached"] == true), "{after:#}");
     assert_eq!(plan(&p)["units"], after["units"]);
+}
+
+#[test]
+fn failed_build_scripts_show_cargo_diagnostics_and_stderr() {
+    let p = build_script_project();
+    p.write(
+        "build.rs",
+        r#"fn main() {
+            println!("cargo:warning=target header is missing");
+            println!("cargo::error=native compilation failed");
+            eprintln!("C compiler exited unsuccessfully");
+            std::process::exit(1);
+        }"#,
+    );
+    let out = p.igl(&["build"]);
+    assert!(!out.status.success());
+    let output = text(&out);
+    for diagnostic in [
+        "target header is missing",
+        "native compilation failed",
+        "C compiler exited unsuccessfully",
+    ] {
+        assert!(output.contains(diagnostic), "{output}");
+    }
 }
 
 #[test]

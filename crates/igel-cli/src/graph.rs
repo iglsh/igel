@@ -134,6 +134,17 @@ struct Locals {
 }
 
 impl Locals {
+    fn add_resolved_paths(&mut self, resolved: &ResolvedGraph) -> Result<()> {
+        let mut paths: Vec<_> = resolved.packages.values().filter_map(|package| {
+            if let PackageSource::Path(path) = &package.source { Some(path) } else { None }
+        }).collect();
+        paths.sort_unstable();
+        for path in paths {
+            self.add(path.clone(), None)?;
+        }
+        Ok(())
+    }
+
     fn member_ws<'a>(
         &'a self,
         ws: &'a Workspace,
@@ -482,6 +493,11 @@ fn resolution_inputs(ws: &Workspace, locals: &Locals) -> String {
     }
     let mut paths: Vec<PathBuf> = vec![ws.manifest_path()];
     paths.extend(locals.list.iter().map(|m| m.manifest_path.clone()));
+    paths.extend(
+        ws.patches.entries().iter().filter_map(|entry| {
+            entry.spec.path.as_ref().map(|path| igel_common::manifest_file::manifest_in(path))
+        }),
+    );
     paths.extend(ws.cargo_config.files.iter().cloned());
     paths.push(ws.root().join(igel_common::settings::PROJECT_FILE));
     paths.sort();
@@ -969,7 +985,7 @@ fn resolve_uncached(
     configure_git(ws, offline, refresh, existing);
     drop(t);
     let t = phase("load locals");
-    let locals = Locals::load(ws)?;
+    let mut locals = Locals::load(ws)?;
     drop(t);
     let profile = Profile::dev();
     let features = FeatureArgs::default();
@@ -999,6 +1015,7 @@ fn resolve_uncached(
         .context("Dependency resolution failed")?;
     drop(t);
     let t = phase("refine lock");
+    locals.add_resolved_paths(&resolved)?;
     let lock = refine_lock(ws, &locals, &resolved.to_lockfile());
     drop(t);
     let t = phase("prune");
@@ -1066,7 +1083,7 @@ pub fn download_all(resolved: &ResolvedGraph, offline: bool) -> Result<usize> {
 
 fn resolve_with(
     ws: &Workspace,
-    locals: &Locals,
+    locals: &mut Locals,
     req: &Request,
     trust_cache: bool,
 ) -> Result<(ResolvedGraph, Lockfile)> {
@@ -1111,6 +1128,9 @@ fn resolve_with(
         )
         .context("Dependency resolution failed")?;
 
+    // Transitive path patches only become known after the registry walk.
+    // Register their manifests before refinement resolves lockfile edges.
+    locals.add_resolved_paths(&resolved)?;
     let lockfile = refine_lock(ws, locals, &resolved.to_lockfile());
     let resolved = pigel_resolved(resolved, &lockfile);
     let fetched = activity.fetched();
@@ -1855,6 +1875,8 @@ impl Planner<'_> {
             Origin::Registry => Vec::new(),
         };
         UnitExtras {
+            compiler_backend: None,
+            artifact_context: None,
             for_host: canon_host,
             profile: self.profile_for(pkg, host),
             extra_crate_types: Vec::new(),
@@ -2218,7 +2240,7 @@ pub fn plan(ws: &Workspace, req: &Request) -> Result<Plan> {
     let mut fresh = false;
     let (locals, lock, uni, all_roots, selected_units, pass1) = loop {
         let mut locals = Locals::load(ws)?;
-        let (_resolved, lock) = resolve_with(ws, &locals, req, !fresh)?;
+        let (_resolved, lock) = resolve_with(ws, &mut locals, req, !fresh)?;
         locals.extend_from_lock(ws, &lock)?;
         let uni = Universe::build(ws, &locals, &lock);
         let mut missing = incomplete(&uni, &locals, &lock, &applies);
@@ -2364,12 +2386,13 @@ pub fn plan(ws: &Workspace, req: &Request) -> Result<Plan> {
     };
 
     {
+        let is_urc = toolchain::global().urc;
         let pkgs: HashSet<usize> = planner.res.features.keys().map(|(p, _)| *p).collect();
         for pkg in pkgs {
             let host = planner.res.features.get(&(pkg, true));
             let target = planner.res.features.get(&(pkg, false));
             let distinct = match (host, target) {
-                (Some(_), _) if planner.roles.cross => true,
+                (Some(_), _) if planner.roles.cross || is_urc => true,
                 (Some(h), Some(t)) => {
                     h != t || planner.profile_for(pkg, true) != planner.profile_for(pkg, false)
                 }
@@ -2608,6 +2631,78 @@ pub fn plan(ws: &Workspace, req: &Request) -> Result<Plan> {
     if req.mode == Mode::Check {
         exempt_real_link_requirements_from_check(&mut graph);
     }
+    {
+        let urc = toolchain::global().urc;
+        let ids: Vec<_> = graph.nodes().iter().map(|node| node.id).collect();
+        for id in ids {
+            let unit = &mut graph.node_mut(id).unit;
+            let host_rustc =
+                (unit.crate_type == CrateType::ProcMacro || unit.ext.for_host) && !unit.check_only;
+            unit.ext.compiler_backend = Some(
+                if urc && !host_rustc {
+                    "urc"
+                } else {
+                    "rustc"
+                }
+                .into(),
+            );
+        }
+    }
+    // rustdoc uses rustc internally and cannot consume urc's source-backed
+    // metadata. Keep its target dependency closure separate; host tools can be
+    // shared. Native test executables continue to use the selected compiler.
+    if toolchain::global().urc {
+        let mut copies = HashMap::new();
+        for doc in &mut doc_tests {
+            if crate::cmd_test::has_doctests(&doc.lib_source) {
+                for (_, node) in &mut doc.externs {
+                    *node = rustdoc_dependency(&mut graph, *node, &mut copies);
+                }
+            }
+        }
+    }
+    // A consumer's direct feature set does not describe its dependency
+    // configuration. Salt filenames recursively so concurrent builds cannot
+    // replace proc-macro2 underneath a syn built against another variant.
+    for id in graph.topological_sort()? {
+        let node = graph.node(id);
+        let mut context = igel_common::hash::HashBuilder::new();
+        context.update(
+            node.unit
+                .effective_profile(req.profile)
+                .codegen_fingerprint()
+                .as_bytes(),
+        );
+        let tc = toolchain::global();
+        if node.unit.ext.compiler_backend.as_deref() == Some("urc") {
+            context.update(tc.identity_for(node.unit.ext.member).as_bytes());
+        } else {
+            context.update(tc.verbose_version.as_bytes());
+        }
+        if node.unit.build_script.is_some() {
+            context.update(igel_scheduler::inputs::native_tools_identity().as_bytes());
+        }
+        let mut dependencies: Vec<_> = node
+            .dependencies
+            .iter()
+            .map(|dep| {
+                let alias = node
+                    .extern_aliases
+                    .get(dep)
+                    .or_else(|| node.build_aliases.get(dep))
+                    .cloned()
+                    .unwrap_or_default();
+                (alias, graph.node(*dep).unit.metadata_hash())
+            })
+            .collect();
+        dependencies.sort();
+        for (alias, key) in dependencies {
+            context.update(alias.as_bytes());
+            context.update(b"=");
+            context.update(key.as_bytes());
+        }
+        graph.node_mut(id).unit.ext.artifact_context = Some(context.finish_blake3());
+    }
     assign_script_owners(&mut graph);
     check_links_conflicts(&graph)?;
     drop(total);
@@ -2616,6 +2711,47 @@ pub fn plan(ws: &Workspace, req: &Request) -> Result<Plan> {
         requested,
         doc_tests,
     })
+}
+
+fn rustdoc_dependency(
+    graph: &mut BuildGraph,
+    id: NodeId,
+    copies: &mut HashMap<NodeId, NodeId>,
+) -> NodeId {
+    if graph.node(id).unit.ext.compiler_backend.as_deref() == Some("rustc") {
+        return id;
+    }
+    if let Some(&copy) = copies.get(&id) {
+        return copy;
+    }
+    let original = graph.node(id);
+    let mut unit = original.unit.clone();
+    unit.ext.compiler_backend = Some("rustc".into());
+    let edges: Vec<_> = original
+        .dependencies
+        .iter()
+        .map(|&dep| {
+            (
+                dep,
+                original.normal_dependencies.contains(&dep),
+                original.extern_aliases.get(&dep).cloned(),
+                original.build_dependencies.contains(&dep),
+                original.build_aliases.get(&dep).cloned(),
+            )
+        })
+        .collect();
+    let copy = graph.add_node(unit);
+    copies.insert(id, copy);
+    for (dep, normal, alias, build, build_alias) in edges {
+        let dependency = rustdoc_dependency(graph, dep, copies);
+        if normal {
+            graph.add_edge_with_extern(copy, dependency, alias.as_deref());
+        }
+        if build {
+            graph.add_build_edge(copy, dependency, build_alias.as_deref());
+        }
+    }
+    copy
 }
 
 fn crate_types_of(lib: &TargetSpec) -> (CrateType, Vec<CrateType>) {

@@ -12,8 +12,16 @@ pub enum BuildScriptError {
     Io(#[from] std::io::Error),
     #[error("Build script compilation failed with exit code: {code}{}", fmt_output(.output))]
     CompilationFailed { code: i32, output: String },
-    #[error("Build script execution failed with exit code: {code}{}", fmt_stderr(.stderr))]
-    ExecutionFailed { code: i32, stderr: String },
+    #[error(
+        "Build script execution failed with exit code: {code}{}{}",
+        fmt_diagnostics(.diagnostics),
+        fmt_stderr(.stderr)
+    )]
+    ExecutionFailed {
+        code: i32,
+        diagnostics: Vec<String>,
+        stderr: String,
+    },
     #[error("Build script reported an error:\n{}", .0.join("\n"))]
     ReportedErrors(Vec<String>),
 }
@@ -31,6 +39,14 @@ fn fmt_stderr(stderr: &str) -> String {
         String::new()
     } else {
         format!("\n--- stderr\n{}", stderr.trim_end())
+    }
+}
+
+fn fmt_diagnostics(diagnostics: &[String]) -> String {
+    if diagnostics.is_empty() {
+        String::new()
+    } else {
+        format!("\n--- build script diagnostics\n{}", diagnostics.join("\n"))
     }
 }
 
@@ -64,7 +80,7 @@ pub struct BuildScriptEnv {
     pub links: Option<String>,
     pub rustflags: Vec<String>,
     pub config_env: Vec<(String, String, bool)>,
-    pub hyprc: bool,
+    pub urc: bool,
 }
 
 impl BuildScriptEnv {
@@ -265,8 +281,8 @@ impl BuildScriptRunner {
         cmd.env("DEBUG", if env.debug { "true" } else { "false" });
         cmd.env("PROFILE", &env.profile);
         cmd.env("NUM_JOBS", env.num_jobs.to_string());
-        if env.hyprc {
-            cmd.env(igel_common::toolchain::EMBEDDED_HYPRC_ENV, "1");
+        if env.urc {
+            cmd.env(igel_common::toolchain::EMBEDDED_URC_ENV, "1");
         }
         cmd.env("RUSTC", &env.rustc);
         cmd.env("RUSTDOC", &env.rustdoc);
@@ -340,6 +356,7 @@ impl BuildScriptRunner {
         if !status.success() {
             return Err(BuildScriptError::ExecutionFailed {
                 code: status.code().unwrap_or(1),
+                diagnostics: output.warnings.into_iter().chain(output.errors).collect(),
                 stderr: stderr_text,
             });
         }

@@ -238,7 +238,7 @@ fn expand(pkg: &PackageView, st: &mut State, weak_activates: bool) {
                 continue;
             }
             if let Some((dep, sub)) = feature.split_once('/') {
-                apply_dep_feature(st, &optional, dep, sub, weak_activates);
+                apply_dep_feature(st, &optional, &explicit_dep_syntax, dep, sub, weak_activates);
                 continue;
             }
 
@@ -260,6 +260,7 @@ fn expand(pkg: &PackageView, st: &mut State, weak_activates: bool) {
 fn apply_dep_feature(
     st: &mut State,
     optional: &BTreeSet<&str>,
+    explicit_dep_syntax: &BTreeSet<&str>,
     dep: &str,
     sub: &str,
     weak_activates: bool,
@@ -270,6 +271,11 @@ fn apply_dep_feature(
     };
     if (!weak || weak_activates) && optional.contains(dep) {
         st.activated.insert(dep.to_string());
+        // A strong dep/feature request also enables the implicit feature
+        // named after the optional dependency, unless dep: syntax hides it.
+        if !weak && !explicit_dep_syntax.contains(dep) {
+            request(st, dep);
+        }
     }
     st.dep_features
         .entry(dep.to_string())
@@ -426,6 +432,30 @@ mod tests {
             2,
         );
         assert_eq!(feats(&with_async, 2, false), ["rt"]);
+    }
+
+    #[test]
+    fn strong_dependency_features_enable_only_visible_implicit_features() {
+        let mut visible = dep("visible", 1);
+        visible.optional = true;
+        let mut hidden = dep("hidden", 2);
+        hidden.optional = true;
+        let packages = vec![
+            pkg(
+                "app",
+                &[
+                    ("default", &["visible/sub", "hidden/sub"]),
+                    ("explicit", &["dep:hidden"]),
+                ],
+                vec![visible, hidden],
+            ),
+            pkg("visible", &[("sub", &[])], vec![]),
+            pkg("hidden", &[("sub", &[])], vec![]),
+        ];
+        let result = run(&packages, &[root(0)], 2);
+        assert_eq!(feats(&result, 0, false), ["default", "visible"]);
+        assert_eq!(feats(&result, 1, false), ["sub"]);
+        assert_eq!(feats(&result, 2, false), ["sub"]);
     }
 
     #[test]
