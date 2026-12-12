@@ -30,7 +30,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
-          token: ${{ secrets.RUNIFIED_TOKEN || github.token }}
+          token: ${{ secrets.IGLBOT_TOKEN || github.token }}
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -91,7 +91,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
-          token: ${{ secrets.RUNIFIED_TOKEN || github.token }}
+          token: ${{ secrets.IGLBOT_TOKEN || github.token }}
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -109,7 +109,7 @@ jobs:
           cat notes.md
       - uses: softprops/action-gh-release@v2
         with:
-          token: ${{ secrets.RUNIFIED_TOKEN || github.token }}
+          token: ${{ secrets.IGLBOT_TOKEN || github.token }}
           files: dist/*
           body_path: notes.md
           prerelease: ${{ contains(github.ref_name, '-') }}

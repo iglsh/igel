@@ -26,16 +26,15 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
         with:
-          submodules: true # hyprlnk/
-          token: ${{ secrets.RUNIFIED_TOKEN || github.token }}
+          persist-credentials: false
 
       - name: Check repository visibility and wiki status
         id: check-wiki
         env:
-          AUTH_TOKEN: ${{ secrets.RUNIFIED_TOKEN || secrets.GITHUB_TOKEN }}
+          AUTH_TOKEN: ${{ secrets.IGLBOT_TOKEN || github.token }}
         run: |
           set -e
-          REPO_INFO=$(curl -sSL \
+          REPO_INFO=$(curl -fsSL \
             -H "Authorization: Bearer $AUTH_TOKEN" \
             -H "Accept: application/vnd.github+json" \
             "${{ github.api_url }}/repos/${{ github.repository }}")
@@ -63,16 +62,21 @@ jobs:
       - name: Synchronize docs to GitHub Wiki
         if: steps['check-wiki'].outputs.skip != 'true'
         env:
-          AUTH_TOKEN: ${{ secrets.RUNIFIED_TOKEN || secrets.GITHUB_TOKEN }}
+          AUTH_TOKEN: ${{ secrets.IGLBOT_TOKEN }}
         run: |
           set -e
-          WIKI_URL="https://x-access-token:${AUTH_TOKEN}@github.com/${{ github.repository }}.wiki.git"
+          if [ -z "$AUTH_TOKEN" ]; then
+            echo "::error::Set IGLBOT_TOKEN to an iglbot credential with write access to this wiki."
+            exit 1
+          fi
+          basic_auth=$(printf 'x-access-token:%s' "$AUTH_TOKEN" | base64 -w 0)
+          echo "::add-mask::$basic_auth"
+          export WIKI_AUTH_HEADER="Authorization: Basic $basic_auth"
+          export GIT_TERMINAL_PROMPT=0
+          WIKI_URL="${{ github.server_url }}/${{ github.repository }}.wiki.git"
 
           echo "Cloning repository wiki..."
-          if ! git clone "$WIKI_URL" wiki_clone; then
-            echo "Could not clone wiki repository. It might be uninitialized. Skipping."
-            exit 0
-          fi
+          git --config-env=http.extraHeader=WIKI_AUTH_HEADER clone "$WIKI_URL" wiki_clone
 
           cd wiki_clone
           git config user.name "$GIT_COMMITTER_NAME"
@@ -105,5 +109,5 @@ jobs:
 
           git add .
           git commit -m "docs: sync documentation to wiki [skip ci]"
-          git push origin HEAD
+          git --config-env=http.extraHeader=WIKI_AUTH_HEADER push origin HEAD
           echo "Wiki documentation published successfully."
