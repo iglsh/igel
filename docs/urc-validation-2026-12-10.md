@@ -19,7 +19,7 @@ Hyprcross, Hyprlnk and Hyprlift keep their existing project names.
 cargo test --manifest-path urc/Cargo.toml --workspace --all-targets
 cargo test -p igel-common --lib
 cargo test -p igel-registry --lib
-cargo test -p igel-cli --test urc_native
+cargo test -p igel --test urc_native
 python3 urc/tools/prepare_upstream_std.py --urc urc/target/debug/urc --output /tmp/urc-std --offline
 python3 urc/tools/upstream_std_smoke.py --urc urc/target/debug/urc --sysroot /tmp/urc-std --report /tmp/urc-std-results.json
 python3 urc/tools/upstream_igel_smoke.py --igl target/debug/igl --urc urc/target/debug/urc --sysroot /tmp/urc-std --report /tmp/urc-igel-results.json
@@ -63,7 +63,7 @@ See [the compiler roadmap](../urc/ROADMAP.md).
 
 ## Native compiler-host gate
 
-A fresh `igl build -p igel-cli --bin igl --compiler urc --offline
+A fresh `igl build -p igel --bin igl --compiler urc --offline
 --target-dir /tmp/urc-native-selfhost-20261210` compiled 218 units with no cache
 hits in 30.74 seconds. This proves a native Igel executable can be produced;
 host build scripts and procedural macros still use rustc.
@@ -92,7 +92,7 @@ unit test in separate probes. The successful test retry used one build job.
 ```sh
 CARGO_PROFILE_DEV_PANIC=abort IGEL_URC_SYSROOT=/tmp/urc-std \
   URC="$PWD/urc/target/debug/urc" target/debug/igl \
-  build -p igel-cli --bin igl --compiler urc --offline --target-dir /tmp/urc-native-host
+  build -p igel --bin igl --compiler urc --offline --target-dir /tmp/urc-native-host
 RAYON_NUM_THREADS=3 python3 urc/tools/release_smoke.py \
   --igl /tmp/urc-native-host/debug/igl --timeout 120 --report /tmp/urc-native-host.json
 ```

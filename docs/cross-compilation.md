@@ -52,7 +52,7 @@ a linker script and a runner for their chosen boot environment.
 Run the target matrix against a locally built Igel binary from the workspace root.
 
 ```sh
-cargo build -p igel-cli --bin igl
+cargo build -p igel --bin igl
 python3 hyprcross/scripts/test-targets.py --igl target/debug/igl --native
 ```
 

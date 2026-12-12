@@ -151,7 +151,7 @@ gaps still prevent a complete native Igel self-build.
 Reproduce the end-to-end comparison with:
 
 ```sh
-cargo build -p igel-cli --offline
+cargo build -p igel --offline
 python3 bench/compare_compilers.py --mode check --warm-runs 9
 python3 bench/compare_compilers.py --mode build
 ```
@@ -530,7 +530,7 @@ remain included in the reported medians.
 Reproduce the final development comparison with:
 
 ```sh
-cargo build -p igel-cli --offline
+cargo build -p igel --offline
 python3 bench/compare_compilers.py --mode check --cold-runs 3 --warm-runs 5
 ```
 

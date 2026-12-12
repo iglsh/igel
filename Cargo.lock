@@ -872,6 +872,49 @@ dependencies = [
 ]
 
 [[package]]
+name = "igel"
+version = "2027.1.0-rc.1"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "clap",
+ "clap_complete",
+ "colored 2.2.0",
+ "console 0.15.11",
+ "crossbeam-channel",
+ "flate2",
+ "glob",
+ "home",
+ "hyprcross",
+ "hyprlnk",
+ "igel-cas",
+ "igel-common",
+ "igel-fingerprint",
+ "igel-graph",
+ "igel-manifest",
+ "igel-registry",
+ "igel-resolver",
+ "igel-scheduler",
+ "igel-urc",
+ "indicatif 0.17.11",
+ "libc",
+ "mimalloc",
+ "rayon",
+ "reqwest",
+ "rustc-demangle",
+ "semver",
+ "serde",
+ "serde_json",
+ "tar",
+ "tempfile",
+ "toml",
+ "toml_edit",
+ "tracing",
+ "tracing-subscriber",
+ "walkdir",
+]
+
+[[package]]
 name = "igel-bench"
 version = "2027.1.0-rc.1"
 dependencies = [
@@ -903,49 +946,6 @@ dependencies = [
  "tracing",
  "walkdir",
  "zstd",
-]
-
-[[package]]
-name = "igel-cli"
-version = "2027.1.0-rc.1"
-dependencies = [
- "anyhow",
- "blake3",
- "clap",
- "clap_complete",
- "colored 2.2.0",
- "console 0.15.11",
- "crossbeam-channel",
- "flate2",
- "glob",
- "home",
- "hyprcross",
- "hyprlnk",
- "igel-cas",
- "igel-common",
- "igel-fingerprint",
- "igel-graph",
- "igel-manifest",
- "igel-registry",
- "igel-resolver",
- "igel-scheduler",
- "indicatif 0.17.11",
- "libc",
- "mimalloc",
- "rayon",
- "reqwest",
- "rustc-demangle",
- "semver",
- "serde",
- "serde_json",
- "tar",
- "tempfile",
- "toml",
- "toml_edit",
- "tracing",
- "tracing-subscriber",
- "urc",
- "walkdir",
 ]
 
 [[package]]
@@ -1072,6 +1072,22 @@ dependencies = [
  "tempfile",
  "tracing",
  "walkdir",
+]
+
+[[package]]
+name = "igel-urc"
+version = "0.1.0"
+dependencies = [
+ "mimalloc",
+ "rayon",
+ "serde_json",
+ "urc-codegen",
+ "urc-hir",
+ "urc-mir",
+ "urc-resolve",
+ "urc-span",
+ "urc-syntax",
+ "urc-ty",
 ]
 
 [[package]]
@@ -2148,22 +2164,6 @@ name = "untrusted"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
-
-[[package]]
-name = "urc"
-version = "0.1.0"
-dependencies = [
- "mimalloc",
- "rayon",
- "serde_json",
- "urc-codegen",
- "urc-hir",
- "urc-mir",
- "urc-resolve",
- "urc-span",
- "urc-syntax",
- "urc-ty",
-]
 
 [[package]]
 name = "urc-codegen"

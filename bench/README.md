@@ -32,7 +32,7 @@ Build the benchmark runner and launch a benchmark suite:
 
 ```bash
 # Build release binaries
-cargo build --release -p igel-cli -p igel-bench
+cargo build --release -p igel -p igel-bench
 
 # Run quick benchmark suite (~10 minutes: tiny and medium workloads)
 ./target/release/igel-bench run

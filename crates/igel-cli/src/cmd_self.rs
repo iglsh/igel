@@ -11,17 +11,17 @@ pub fn update(args: SelfUpdateArgs) -> Result<()> {
     let current_version = env!("CARGO_PKG_VERSION");
     let current_exe = match args.to {
         Some(to) => to,
-        None => std::env::current_exe()
-            .ok()
-            .and_then(|p| igel_common::fsutil::canonicalize(&p).ok())
-            .unwrap_or_else(|| std::env::current_exe().unwrap()),
+        None => {
+            let path = std::env::current_exe().context("cannot locate the running Igel binary")?;
+            igel_common::fsutil::canonicalize(&path).unwrap_or(path)
+        }
     };
 
     let repo = args
         .repo
         .as_deref()
         .or(option_env!("IGEL_REPOSITORY"))
-        .unwrap_or("runepm/igel");
+        .unwrap_or("iglsh/igel");
 
     let client = igel_registry::http::client(
         reqwest::blocking::Client::builder()
@@ -35,17 +35,15 @@ pub fn update(args: SelfUpdateArgs) -> Result<()> {
     let (target_tag, base_url) = if let Some(base) = download_base_env {
         let tag = args.version.unwrap_or_else(|| "latest".to_string());
         (tag, base.trim_end_matches('/').to_string())
-    } else if let Some(ver) = args.version {
-        let tag = release_tag(&ver);
-        let base = if tag == "latest" {
-            format!("https://github.com/{repo}/releases/latest/download")
-        } else {
-            format!("https://github.com/{repo}/releases/download/{tag}")
-        };
-        (tag, base)
     } else {
-        ui::action("checking", format!("latest release from {repo}"));
-        let (tag, base) = resolve_latest_release(&client, repo)?;
+        let tag = match args.version.as_deref() {
+            Some(version) if version != "latest" => release_tag(version),
+            _ => {
+                ui::action("checking", format!("latest release from {repo}"));
+                resolve_latest_release(&client, repo, &target, current_version)?
+            }
+        };
+        let base = format!("https://github.com/{repo}/releases/download/{tag}");
         (tag, base)
     };
 
@@ -279,35 +277,58 @@ fn looks_like_igel_home(dir: &Path) -> bool {
 fn resolve_latest_release(
     client: &reqwest::blocking::Client,
     repo: &str,
-) -> Result<(String, String)> {
-    let api_url = format!("https://api.github.com/repos/{repo}/releases/latest");
-    if let Ok(resp) = client
-        .get(&api_url)
-        .header(reqwest::header::ACCEPT, "application/vnd.github.v3+json")
+    target: &str,
+    current_version: &str,
+) -> Result<String> {
+    #[derive(serde::Deserialize)]
+    struct Release {
+        tag_name: String,
+        draft: bool,
+        prerelease: bool,
+        assets: Vec<Asset>,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct Asset {
+        name: String,
+    }
+
+    let releases: Vec<Release> = client
+        .get(format!("https://api.github.com/repos/{repo}/releases"))
         .send()
-        && resp.status().is_success()
-        && let Ok(json) = resp.json::<serde_json::Value>()
-        && let Some(tag) = json.get("tag_name").and_then(|v| v.as_str())
-    {
-        let base = format!("https://github.com/{repo}/releases/download/{tag}");
-        return Ok((tag.to_string(), base));
-    }
-
-    let redirect_url = format!("https://github.com/{repo}/releases/latest");
-    if let Ok(resp) = client.get(&redirect_url).send() {
-        let final_url = resp.url().as_str();
-        if let Some(pos) = final_url.rfind("/tag/") {
-            let tag = &final_url[pos + 5..];
-            let tag = tag.trim_end_matches('/');
-            if !tag.is_empty() {
-                let base = format!("https://github.com/{repo}/releases/download/{tag}");
-                return Ok((tag.to_string(), base));
-            }
-        }
-    }
-
-    let base = format!("https://github.com/{repo}/releases/latest/download");
-    Ok(("latest".to_string(), base))
+        .with_context(|| format!("failed to check releases for {repo}"))?
+        .error_for_status()
+        .with_context(|| format!("failed to check releases for {repo}"))?
+        .json()
+        .context("failed to read GitHub releases")?;
+    let archive = format!("igel-{target}.tar.gz");
+    let checksum = format!("{archive}.sha256");
+    let current = semver::Version::parse(current_version)?;
+    let available: Vec<_> = releases
+        .into_iter()
+        .filter(|release| {
+            !release.draft
+                && release.assets.iter().any(|asset| asset.name == archive)
+                && release.assets.iter().any(|asset| asset.name == checksum)
+        })
+        .filter_map(|release| {
+            let version = semver::Version::parse(release.tag_name.strip_prefix('v')?).ok()?;
+            Some((version, release))
+        })
+        .collect();
+    let stable = available
+        .iter()
+        .filter(|(version, release)| version.pre.is_empty() && !release.prerelease)
+        .max_by(|a, b| a.0.cmp(&b.0));
+    let newest = available.iter().max_by(|a, b| a.0.cmp(&b.0));
+    let selected = if current.pre.is_empty() {
+        stable.or(newest)
+    } else {
+        newest
+    };
+    selected
+        .map(|(_, release)| release.tag_name.clone())
+        .with_context(|| format!("no published Igel release for {target} in {repo}"))
 }
 
 fn release_tag(version: &str) -> String {

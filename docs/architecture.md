@@ -47,7 +47,7 @@ When modifying scheduling logic, cache hashing, or compiler invocation pipelines
 
 ```bash
 # Build release binaries for the CLI and benchmark tool
-cargo build --release -p igel-cli -p igel-bench
+cargo build --release -p igel -p igel-bench
 
 # Record baseline benchmark on base commit
 ./target/release/igel-bench run --out /tmp/bench-before

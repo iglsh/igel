@@ -125,7 +125,7 @@ cargo test --offline --manifest-path urc/Cargo.toml --test run_pass \
   --test native_abi --test native_dependencies --test proc_macros \
   --test process --test filesystem --test test_harness
 cargo test --offline --manifest-path urc/Cargo.toml --workspace --lib
-cargo test --offline -p igel-cli --test urc_native
+cargo test --offline -p igel --test urc_native
 
 # Alternate the saved and updated hosts, with a fresh directory per sample.
 target/release/igl build --compiler urc --offline --locked --rebuild-all \

@@ -114,8 +114,7 @@ fn test_self_update_lifecycle() {
 
     let output = Command::new(igel_bin())
         .args([
-            "self",
-            "update",
+            "self-update",
             "--to",
             target_dest.to_str().unwrap(),
             "-v",

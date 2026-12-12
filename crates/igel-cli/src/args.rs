@@ -186,7 +186,7 @@ pub enum Commands {
     #[command(name = "self", subcommand)]
     Self_(SelfCommands),
     /// Update Igel to the latest release (alias for `igl self update`)
-    #[command(name = "self-update", hide = true)]
+    #[command(name = "self-update")]
     SelfUpdate(SelfUpdateArgs),
 }
 
@@ -1296,7 +1296,7 @@ pub struct SelfUpdateArgs {
     #[arg(long)]
     pub to: Option<PathBuf>,
 
-    /// GitHub repository to download from (defaults to `runepm/igel` or $IGEL_REPOSITORY)
+    /// GitHub repository to download from (defaults to `iglsh/igel` or $IGEL_REPOSITORY)
     #[arg(long)]
     pub repo: Option<String>,
 }

@@ -58,6 +58,7 @@ const ALL: &[(&str, &[&str])] = &[
             "version",
             "completions",
             "self",
+            "self-update",
         ],
     ),
     (
@@ -122,7 +123,8 @@ fn short(name: &str) -> Option<&'static str> {
         "script" => "Run a single-file Rust script",
         "version" => "Show version information",
         "completions" => "Print a shell completion script",
-        "self" => "Manage Igel itself (self-update)",
+        "self" => "Manage or uninstall Igel",
+        "self-update" => "Update Igel to a published release",
         "rustc" => "Build, passing extra flags to rustc",
         "rustdoc" => "Document, passing extra flags to rustdoc",
         "metadata" => "Workspace and dependency metadata as JSON",

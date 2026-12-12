@@ -73,9 +73,9 @@ already present in Igel's linker, including its zero-fill regression.
 ## Reproduce
 
 ```sh
-cargo build -p igel-cli --bin igl
+cargo build -p igel --bin igl
 target/debug/igl test -p igel-common --lib --compiler urc --no-doc --rebuild-all
-cargo test -p igel-cli --test urc_native
+cargo test -p igel --test urc_native
 cargo test -p igel-common -p igel-scheduler -p igel-compiler --lib
 cargo test --manifest-path urc/Cargo.toml \
   --test compile --test native_abi --test run_pass --test test_harness
@@ -84,9 +84,9 @@ cargo test --manifest-path hyprcross/Cargo.toml -p hyprlnk --test macho \
   chained_fixup_pages_do_not_map_file_bytes_over_zero_fill
 
 target/debug/igl cross build -t aarch64-unknown-linux-gnu \
-  --builder igl -p igel-cli --bin igl
+  --builder igl -p igel --bin igl
 hyprcross/target/debug/hyprcross build -t aarch64-unknown-linux-gnu \
-  --builder cargo -p igel-cli --bin igl
+  --builder cargo -p igel --bin igl
 ```
 
 A successful cross link does not establish execution on Linux. This host has no

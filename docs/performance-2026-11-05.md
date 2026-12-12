@@ -106,7 +106,7 @@ compilation and executes the resulting binaries after each change.
 ## Reproduction and retained evidence
 
 ```sh
-cargo build --release -p igel-cli -p igel-bench --offline
+cargo build --release -p igel -p igel-bench --offline
 # Use a distinct target directory per sample; alternate saved/updated hosts.
 target/release/igl build --compiler urc --offline --locked --rebuild-all \
   --timings --target-dir .igel/perf-2026-11-05/reproduce

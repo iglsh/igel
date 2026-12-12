@@ -80,7 +80,7 @@ jobs:
       - name: Native HTTP ecosystem gate
         if: runner.os == 'macOS'
         run: |
-          cargo build -p igel-cli
+          cargo build -p igel
           python3 urc/tools/network_smoke.py --igl target/debug/igl --report urc-http-gate.json
       - name: Upload HTTP compatibility evidence
         if: always() && runner.os == 'macOS'
@@ -129,7 +129,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo build --release -p igel-cli
+      - run: cargo build --release -p igel
       - run: ./target/release/igl.exe --version
       - name: Smoke test (new, add, build, run, test, cached rebuild)
         shell: bash
@@ -205,7 +205,7 @@ jobs:
           token: ${{ secrets.IGLBOT_TOKEN || github.token }}
 
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release -p igel-cli
+      - run: cargo build --release -p igel
       - run: ./target/release/igl build --release
       - run: ./target/release/igl test --no-doc -p igel-resolver -p igel-cas
 
@@ -227,7 +227,7 @@ jobs:
           token: ${{ secrets.IGLBOT_TOKEN || github.token }}
 
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release -p igel-cli -p igel-bench
+      - run: cargo build --release -p igel -p igel-bench
       - run: >
           ./target/release/igel-bench run --workload tiny --workload medium
           --runs 3 --runs-heavy 2 --igl target/release/igl --out bench-results

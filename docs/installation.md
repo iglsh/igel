@@ -9,7 +9,7 @@ Igel distributes standalone binaries for Linux, macOS, and Windows. It integrate
 Run the official installer in your terminal:
 
 ```bash
-curl -fsSL https://runepm.com/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/iglsh/igel/master/installers/install.sh | sh
 ```
 
 ### Windows (PowerShell)
@@ -17,14 +17,14 @@ curl -fsSL https://runepm.com/install.sh | sh
 Install via PowerShell:
 
 ```powershell
-irm https://runepm.com/install.ps1 | iex
+irm https://raw.githubusercontent.com/iglsh/igel/master/installers/install.ps1 | iex
 ```
 
 ### What the Installer Does
 
 The installer automatically detects your operating system and architecture (`x86_64` or `aarch64`), verifies the download against its published SHA-256 signature, and places the `igl` binary into `~/.igel/bin`. If that directory is not currently in your system `PATH`, the script displays instructions for your active shell (`bash`, `zsh`, `fish`, `elvish`, or `powershell`).
 
-On Apple silicon, the installer selects native ARM64 binaries even when run from a Rosetta-emulated terminal. Pre-built Linux binaries link dynamically against glibc; for musl-based distributions such as Alpine, build Igel directly from source.
+On Apple silicon, the installer selects native ARM64 binaries even when run from a Rosetta-emulated terminal. The installer uses musl archives on distributions such as Alpine and glibc archives elsewhere.
 
 ### Customizing the Installation
 
@@ -32,10 +32,10 @@ Pass installation flags using `sh -s --`:
 
 ```bash
 # Install a specific release version
-curl -fsSL https://runepm.com/install.sh | sh -s -- --version 2027.0
+curl -fsSL https://raw.githubusercontent.com/iglsh/igel/master/installers/install.sh | sh -s -- --version 2027.0
 
 # Install to a custom directory
-curl -fsSL https://runepm.com/install.sh | sh -s -- --to ~/.local/bin
+curl -fsSL https://raw.githubusercontent.com/iglsh/igel/master/installers/install.sh | sh -s -- --to ~/.local/bin
 ```
 
 You can configure the same settings via environment variables:
@@ -43,19 +43,25 @@ You can configure the same settings via environment variables:
 - `IGEL_INSTALL_DIR`: Custom destination directory for the executable.
 - `IGEL_DOWNLOAD_BASE`: Base URL for air-gapped corporate environments or local mirror servers.
 
+## Installing from crates.io
+
+```bash
+cargo install --locked igel --version 2027.1.0-rc.1
+```
+
 ## Building from Source
 
 You can build Igel from source using any stable Rust toolchain:
 
 ```bash
-cargo install --git https://github.com/runepm/igel igel-cli
+cargo install --git https://github.com/iglsh/igel igel
 ```
 
 Or clone the repository and build a release binary locally:
 
 ```bash
-git clone https://github.com/runepm/igel.git
-cd igl
+git clone --recurse-submodules https://github.com/iglsh/igel.git
+cd igel
 cargo build --release
 # The compiled executable is located at target/release/igl
 ```
@@ -100,13 +106,13 @@ Keep Igel current using the built-in update command:
 
 ```bash
 # Update to the latest stable release
-igl self update
+igl self-update
 
 # Check if a newer version is available without installing
-igl self update --check
+igl self-update --check
 
 # Switch to a specific release tag
-igl self update --version v2027.1.0
+igl self-update --version v2027.1.0
 ```
 
 ## Uninstalling
@@ -121,8 +127,8 @@ igl self uninstall
 igl self uninstall --purge
 
 # Uninstall via script if the binary was already removed
-curl -fsSL https://runepm.com/uninstall.sh | sh
-irm https://runepm.com/uninstall.ps1 | iex
+curl -fsSL https://raw.githubusercontent.com/iglsh/igel/master/installers/uninstall.sh | sh
+irm https://raw.githubusercontent.com/iglsh/igel/master/installers/uninstall.ps1 | iex
 ```
 
 Because Igel maintains standard `Cargo.lock` and `Cargo.toml` files, your projects remain fully operational with standard `cargo` before, during, and after using Igel. To clear local project artifacts, simply delete the `.igel/` directory inside your workspace.

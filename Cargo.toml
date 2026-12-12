@@ -25,7 +25,7 @@ version = "2027.1.0-rc.1"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 rust-version = "1.89"
-repository = "https://github.com/runepm/igel"
+repository = "https://github.com/iglsh/igel"
 homepage = "https://runepm.com"
 
 [workspace.dependencies]
@@ -80,27 +80,27 @@ same-file = "1.0"
 dunce = "1.0"
 
 # Internal crates
-igel-common = { path = "crates/igel-common" }
-igel-manifest = { path = "crates/igel-manifest" }
-igel-graph = { path = "crates/igel-graph" }
-igel-fingerprint = { path = "crates/igel-fingerprint" }
-igel-scheduler = { path = "crates/igel-scheduler" }
-igel-compiler = { path = "crates/igel-compiler" }
-igel-cas = { path = "crates/igel-cas" }
-igel-registry = { path = "crates/igel-registry" }
-igel-resolver = { path = "crates/igel-resolver" }
-hyprlnk = { path = "hyprlnk" }
+igel-common = { path = "crates/igel-common", version = "=2027.1.0-rc.1" }
+igel-manifest = { path = "crates/igel-manifest", version = "=2027.1.0-rc.1" }
+igel-graph = { path = "crates/igel-graph", version = "=2027.1.0-rc.1" }
+igel-fingerprint = { path = "crates/igel-fingerprint", version = "=2027.1.0-rc.1" }
+igel-scheduler = { path = "crates/igel-scheduler", version = "=2027.1.0-rc.1" }
+igel-compiler = { path = "crates/igel-compiler", version = "=2027.1.0-rc.1" }
+igel-cas = { path = "crates/igel-cas", version = "=2027.1.0-rc.1" }
+igel-registry = { path = "crates/igel-registry", version = "=2027.1.0-rc.1" }
+igel-resolver = { path = "crates/igel-resolver", version = "=2027.1.0-rc.1" }
+hyprlnk = { path = "hyprlnk", version = "=2027.1.0-rc.1" }
 # Cross-compilation (`igl cross`, `--cross`), without the hyprlnk it would bring: Igel links
 # with its own.
-hyprcross = { path = "hyprcross", default-features = false }
-urc = { path = "urc", default-features = false }
+hyprcross = { path = "hyprcross", version = "=2027.1.0-rc.1", default-features = false }
+urc = { package = "igel-urc", path = "urc", version = "=0.1.0" }
 
 # Keep the embedded compiler as optimized as urc's standalone development build.
 # The nested workspace's profile is otherwise ignored when Cargo builds Igel.
 # Igel instantiates the compiler entry point and global allocator wrappers here.
-[profile.dev.package.igel-cli]
+[profile.dev.package.igel]
 opt-level = 3
-[profile.dev.package.urc]
+[profile.dev.package.igel-urc]
 opt-level = 3
 [profile.dev.package.urc-span]
 opt-level = 3

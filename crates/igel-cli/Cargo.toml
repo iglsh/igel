@@ -1,5 +1,5 @@
 [package]
-name = "igel-cli"
+name = "igel"
 description = "A fast build system and package manager for Rust, compatible with Cargo projects"
 version.workspace = true
 edition.workspace = true
