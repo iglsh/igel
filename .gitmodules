@@ -1,10 +1,10 @@
 [submodule "hyprlnk"]
 	path = hyprlnk
-	url = git@github.com:runepm/hyprlnk.git
+	url = git@github.com:iglsh/hyprlnk.git
 [submodule "hyprcross"]
 	path = hyprcross
-	url = git@github.com:runepm/hyprcross.git
+	url = git@github.com:iglsh/hyprcross.git
 	branch = main
 [submodule "urc"]
 	path = urc
-	url = git@github.com:runepm/hyprc.git
+	url = git@github.com:iglsh/urc.git

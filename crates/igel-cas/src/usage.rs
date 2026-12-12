@@ -121,8 +121,8 @@ mod tests {
             serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         m.stored_at = m.stored_at.saturating_sub(secs);
         fs::write(&path, serde_json::to_string(&m).unwrap()).unwrap();
-        let t = filetime::FileTime::from_unix_time(m.stored_at as i64, 0);
-        filetime::set_file_mtime(&path, t).unwrap();
+        let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(m.stored_at);
+        crate::store::touch_manifest(&path, t).unwrap();
     }
 
     #[test]

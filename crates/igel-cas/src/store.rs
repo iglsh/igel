@@ -364,10 +364,7 @@ impl CasStore {
         fs::write(&tmp, serde_json::to_string(&manifest)?)?;
         let used = fs::metadata(dir.join("manifest.json"))?.modified()?;
         fs::rename(&tmp, dir.join("manifest.json"))?;
-        let _ = filetime::set_file_mtime(
-            dir.join("manifest.json"),
-            filetime::FileTime::from_system_time(used),
-        );
+        let _ = touch_manifest(&dir.join("manifest.json"), used);
         for a in &manifest.artifacts {
             let _ = fs::remove_file(dir.join(&a.filename));
         }
@@ -726,6 +723,13 @@ impl CasStore {
     }
 }
 
+pub(crate) fn touch_manifest(path: &Path, time: SystemTime) -> std::io::Result<()> {
+    fs::OpenOptions::new()
+        .write(true)
+        .open(path)?
+        .set_times(fs::FileTimes::new().set_modified(time))
+}
+
 /// Bumps the manifest's mtime (GC's last-use time), only when hours stale.
 fn touch_if_stale(manifest: &Path) {
     const FRESH_FOR: std::time::Duration = std::time::Duration::from_secs(6 * 3600);
@@ -735,7 +739,7 @@ fn touch_if_stale(manifest: &Path) {
         .and_then(|t| t.elapsed().ok())
         .is_some_and(|age| age > FRESH_FOR);
     if stale {
-        let _ = filetime::set_file_mtime(manifest, filetime::FileTime::now());
+        let _ = touch_manifest(manifest, std::time::SystemTime::now());
     }
 }
 

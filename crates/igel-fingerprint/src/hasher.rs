@@ -140,6 +140,11 @@ fn compute_package_hash_uncached(
     hash_files(package_dir, files, cache)
 }
 
+fn can_reuse_file_hash(entry: &FileEntry, mtime: u64, size: u64) -> bool {
+    // Windows can report the same last-write time for successive same-size edits.
+    !cfg!(windows) && mtime != 0 && entry.mtime == mtime && entry.size == size
+}
+
 pub fn file_hash(path: &Path, cache: &mut FingerprintCache) -> Option<u64> {
     let meta = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
     let mtime = meta
@@ -152,7 +157,7 @@ pub fn file_hash(path: &Path, cache: &mut FingerprintCache) -> Option<u64> {
     let hash = match cache
         .files
         .get(path)
-        .filter(|c| mtime != 0 && c.mtime == mtime && c.size == size)
+        .filter(|c| can_reuse_file_hash(c, mtime, size))
     {
         Some(c) => c.hash,
         None => xxhash3_file(path).ok()?,
@@ -212,7 +217,7 @@ fn hash_files(
         let cached = cache_ref
             .files
             .get(&path)
-            .filter(|c| mtime != 0 && c.mtime == mtime && c.size == size);
+            .filter(|c| can_reuse_file_hash(c, mtime, size));
         let hash = match cached {
             Some(c) => c.hash,
             None => xxhash3_file(&path).unwrap_or(0),
@@ -370,7 +375,19 @@ mod tests {
         write(d, "src/lib.rs", "aaaa");
         let mut cache = FingerprintCache::new();
         let first = compute_package_hash(d, &mut cache).unwrap();
+        #[cfg(windows)]
+        let original_mtime = std::fs::metadata(d.join("src/lib.rs"))
+            .unwrap()
+            .modified()
+            .unwrap();
         write(d, "src/lib.rs", "bbbb");
+        #[cfg(windows)]
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(d.join("src/lib.rs"))
+            .unwrap()
+            .set_times(std::fs::FileTimes::new().set_modified(original_mtime))
+            .unwrap();
         cache.package_hashes.clear();
         assert_ne!(compute_package_hash(d, &mut cache).unwrap(), first);
     }

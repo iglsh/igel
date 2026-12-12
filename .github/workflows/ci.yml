@@ -55,7 +55,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.98.1
         if: runner.os == 'macOS'
         with:
-          components: rust-src
+          components: rust-src, clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
       # .cargo/config.toml links aarch64-apple-darwin with lld.
       - if: runner.os == 'macOS'

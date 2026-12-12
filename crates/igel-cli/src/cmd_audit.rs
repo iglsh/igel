@@ -452,7 +452,14 @@ fn load_database(args: &AuditArgs, offline: bool) -> Result<Database> {
                 std::fs::write(&etag_path, f.etag.unwrap_or_default())?;
             }
             Ok(None) => {
-                let _ = filetime::set_file_mtime(&etag_path, filetime::FileTime::now());
+                let _ = std::fs::OpenOptions::new()
+                    .write(true)
+                    .open(&etag_path)
+                    .and_then(|file| {
+                        file.set_times(
+                            std::fs::FileTimes::new().set_modified(std::time::SystemTime::now()),
+                        )
+                    });
             }
             Err(e) if have => ui::warn(format!(
                 "could not update the advisory database ({e}); using the copy from {}",

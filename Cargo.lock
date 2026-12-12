@@ -703,7 +703,7 @@ dependencies = [
 
 [[package]]
 name = "hyprcross"
-version = "2027.0.0-rc.2"
+version = "2027.1.0-rc.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -733,7 +733,7 @@ dependencies = [
 
 [[package]]
 name = "hyprlnk"
-version = "2027.0.0"
+version = "2027.1.0-rc.1"
 dependencies = [
  "hashbrown",
  "libc",
@@ -868,7 +868,6 @@ name = "igel-cas"
 version = "2027.1.0-rc.1"
 dependencies = [
  "blake3",
- "filetime",
  "flate2",
  "igel-common",
  "reqwest",
@@ -896,7 +895,6 @@ dependencies = [
  "colored",
  "console",
  "crossbeam-channel",
- "filetime",
  "flate2",
  "glob",
  "home",

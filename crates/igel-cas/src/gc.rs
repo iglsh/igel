@@ -176,8 +176,8 @@ mod tests {
             serde_json::from_str(&fs::read_to_string(&manifest_path).unwrap()).unwrap();
         manifest.stored_at -= 10;
         fs::write(&manifest_path, serde_json::to_string(&manifest).unwrap()).unwrap();
-        let past = filetime::FileTime::from_unix_time(manifest.stored_at as i64, 0);
-        filetime::set_file_mtime(&manifest_path, past).unwrap();
+        let past = std::time::UNIX_EPOCH + std::time::Duration::from_secs(manifest.stored_at);
+        crate::store::touch_manifest(&manifest_path, past).unwrap();
 
         let config = GcConfig {
             max_size_bytes: None,
@@ -196,14 +196,13 @@ mod tests {
     fn age(store: &CasStore, key: &str, secs: u64) {
         let manifest_path = store.object_dir(key).join("manifest.json");
         let used = fs::metadata(&manifest_path).unwrap().modified().unwrap();
-        let past =
-            filetime::FileTime::from_system_time(used - std::time::Duration::from_secs(secs));
-        filetime::set_file_mtime(&manifest_path, past).unwrap();
+        let past = used - std::time::Duration::from_secs(secs);
+        crate::store::touch_manifest(&manifest_path, past).unwrap();
         let mut m: ArtifactManifest =
             serde_json::from_str(&fs::read_to_string(&manifest_path).unwrap()).unwrap();
         m.stored_at -= secs;
         fs::write(&manifest_path, serde_json::to_string(&m).unwrap()).unwrap();
-        filetime::set_file_mtime(&manifest_path, past).unwrap();
+        crate::store::touch_manifest(&manifest_path, past).unwrap();
     }
 
     #[test]
