@@ -116,26 +116,7 @@ jobs:
 
   publish-crates:
     needs: build
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          submodules: recursive
-          token: ${{ secrets.IGLBOT_TOKEN || github.token }}
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Publish compiler and Igel crates
-        env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CRATESIO_TOKEN }}
-        run: |
-          if [[ -z "$CARGO_REGISTRY_TOKEN" ]]; then
-            echo "::error::CRATESIO_TOKEN is required to publish Igel"
-            exit 1
-          fi
-          (
-            cd urc
-            bash ../.github/scripts/publish-crates.sh 0.1.0 \
-              urc-span urc-syntax urc-resolve urc-hir urc-ty urc-mir hyprlift urc-codegen igel-urc
-          )
-          bash .github/scripts/publish-crates.sh "${GITHUB_REF_NAME#v}" \
-            igel-common igel-manifest igel-graph igel-fingerprint igel-compiler igel-cas \
-            igel-registry igel-resolver igel-scheduler igel
+    uses: ./.github/workflows/publish-crates.yml
+    with:
+      release_tag: ${{ github.ref_name }}
+    secrets: inherit
