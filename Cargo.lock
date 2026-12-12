@@ -768,7 +768,7 @@ dependencies = [
 
 [[package]]
 name = "hyprcross"
-version = "2027.1.0-rc.1"
+version = "2027.1.0-rc.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -791,7 +791,7 @@ dependencies = [
 
 [[package]]
 name = "hyprlift"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "urc-mir",
  "urc-span",
@@ -800,7 +800,7 @@ dependencies = [
 
 [[package]]
 name = "hyprlnk"
-version = "2027.1.0-rc.1"
+version = "2027.1.0-rc.2"
 dependencies = [
  "hashbrown",
  "libc",
@@ -919,7 +919,7 @@ dependencies = [
 
 [[package]]
 name = "igel"
-version = "2027.1.0-rc.1"
+version = "2027.1.0-rc.2"
 dependencies = [
  "anyhow",
  "blake3",
@@ -962,7 +962,7 @@ dependencies = [
 
 [[package]]
 name = "igel-bench"
-version = "2027.1.0-rc.1"
+version = "2027.1.0-rc.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -975,7 +975,7 @@ dependencies = [
 
 [[package]]
 name = "igel-cas"
-version = "2027.1.0-rc.1"
+version = "2027.1.0-rc.2"
 dependencies = [
  "blake3",
  "flate2",
@@ -996,7 +996,7 @@ dependencies = [
 
 [[package]]
 name = "igel-common"
-version = "2027.1.0-rc.1"
+version = "2027.1.0-rc.2"
 dependencies = [
  "blake3",
  "dunce",
@@ -1015,7 +1015,7 @@ dependencies = [
 
 [[package]]
 name = "igel-compiler"
-version = "2027.1.0-rc.1"
+version = "2027.1.0-rc.2"
 dependencies = [
  "igel-common",
  "libc",
@@ -1027,7 +1027,7 @@ dependencies = [
 
 [[package]]
 name = "igel-fingerprint"
-version = "2027.1.0-rc.1"
+version = "2027.1.0-rc.2"
 dependencies = [
  "igel-common",
  "rayon",
@@ -1040,7 +1040,7 @@ dependencies = [
 
 [[package]]
 name = "igel-graph"
-version = "2027.1.0-rc.1"
+version = "2027.1.0-rc.2"
 dependencies = [
  "igel-common",
  "semver",
@@ -1048,7 +1048,7 @@ dependencies = [
 
 [[package]]
 name = "igel-manifest"
-version = "2027.1.0-rc.1"
+version = "2027.1.0-rc.2"
 dependencies = [
  "glob",
  "igel-common",
@@ -1061,7 +1061,7 @@ dependencies = [
 
 [[package]]
 name = "igel-registry"
-version = "2027.1.0-rc.1"
+version = "2027.1.0-rc.2"
 dependencies = [
  "bincode",
  "blake3",
@@ -1081,7 +1081,7 @@ dependencies = [
 
 [[package]]
 name = "igel-resolver"
-version = "2027.1.0-rc.1"
+version = "2027.1.0-rc.2"
 dependencies = [
  "bincode",
  "cfg-expr",
@@ -1100,7 +1100,7 @@ dependencies = [
 
 [[package]]
 name = "igel-scheduler"
-version = "2027.1.0-rc.1"
+version = "2027.1.0-rc.2"
 dependencies = [
  "console 0.15.11",
  "crossbeam-channel",
@@ -1122,7 +1122,7 @@ dependencies = [
 
 [[package]]
 name = "igel-urc"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "mimalloc",
  "rayon",
@@ -2239,7 +2239,7 @@ checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 
 [[package]]
 name = "urc-codegen"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "hyprlift",
  "rayon",
@@ -2252,7 +2252,7 @@ dependencies = [
 
 [[package]]
 name = "urc-hir"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rayon",
  "urc-resolve",
@@ -2262,7 +2262,7 @@ dependencies = [
 
 [[package]]
 name = "urc-mir"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rayon",
  "urc-hir",
@@ -2273,7 +2273,7 @@ dependencies = [
 
 [[package]]
 name = "urc-resolve"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rayon",
  "serde_json",
@@ -2283,7 +2283,7 @@ dependencies = [
 
 [[package]]
 name = "urc-span"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "hashbrown",
  "rustc-hash",
@@ -2291,7 +2291,7 @@ dependencies = [
 
 [[package]]
 name = "urc-syntax"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "memchr",
  "unicode-ident",
@@ -2300,7 +2300,7 @@ dependencies = [
 
 [[package]]
 name = "urc-ty"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "hashbrown",
  "rayon",

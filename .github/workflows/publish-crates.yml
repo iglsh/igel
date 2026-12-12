@@ -53,6 +53,18 @@ jobs:
             bash ../.release-workflow/.github/scripts/publish-crates.sh "$compiler_version" \
               urc-span urc-syntax urc-resolve urc-hir urc-ty urc-mir hyprlift urc-codegen igel-urc
           )
+          for dependency in hyprlnk hyprcross; do
+            for attempt in {1..120}; do
+              if cargo info --registry crates-io "$dependency@$version" >/dev/null 2>&1; then
+                break
+              fi
+              if [[ "$attempt" == 120 ]]; then
+                echo "::error::$dependency $version is not available on crates.io"
+                exit 1
+              fi
+              sleep 15
+            done
+          done
           bash .release-workflow/.github/scripts/publish-crates.sh "$version" \
             igel-common igel-manifest igel-graph igel-fingerprint igel-compiler igel-cas \
             igel-registry igel-resolver igel-scheduler igel

@@ -6,6 +6,11 @@ All notable changes to Igel are recorded here. The format follows
 Igel uses `YEAR.MINOR.PATCH` for stable versions. Release candidates append
 `-rc.N` and can be selected explicitly in the installer.
 
+## [2027.1.0-rc.2] - 2026-12-13
+
+- Fix native SDK extraction and linking for Windows-to-musl and Windows-to-macOS builds.
+- Evaluate floating-point rounding and sign operations in URC constants against upstream std.
+
 ## [2027.1.0-rc.1] - Unreleased
 
 The first test release for the 2027 line, against the 0.1.0 preview.
