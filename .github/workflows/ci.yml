@@ -17,7 +17,7 @@ env:
 
 jobs:
   lint:
-    runs-on: [self-hosted, ci]
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
@@ -37,7 +37,7 @@ jobs:
         # Windows too: read-only store files, `.exe` names, path separators
         # and `file:` URLs all behave differently there.
         include:
-          - os: [self-hosted, ci]
+          - os: ubuntu-24.04
             name: linux
           - os: macos-latest
             name: macos
@@ -154,7 +154,7 @@ jobs:
           grep -q "0 compiled" build.log
 
   msrv:
-    runs-on: [self-hosted, ci]
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
@@ -166,7 +166,7 @@ jobs:
 
   self-host:
     # Igel builds and tests itself.
-    runs-on: [self-hosted, ci]
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
@@ -182,7 +182,7 @@ jobs:
     # A short benchmark against Cargo on every change: keeps igel-bench
     # working and leaves the report as an artifact (shared runners are too
     # noisy to gate on; use `igel-bench compare` on a quiet machine for that).
-    runs-on: [self-hosted, ci]
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
