@@ -1,8 +1,8 @@
 #!/bin/sh
 # Uninstalls Igel.
 #
-#   curl -fsSL https://runepm.com/uninstall.sh | sh
-#   curl -fsSL https://runepm.com/uninstall.sh | sh -s -- --from ~/.local/bin --purge
+#   curl -fsSL https://raw.githubusercontent.com/iglsh/igel/master/installers/uninstall.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/iglsh/igel/master/installers/uninstall.sh | sh -s -- --from ~/.local/bin --purge
 #
 # Removes the `igl` binary from ~/.igel/bin (or --from). Pass --purge to also
 # remove Igel's cache and configuration directory (~/.igel).

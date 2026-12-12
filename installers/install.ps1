@@ -8,10 +8,10 @@
     it to ~/.igel/bin (or a custom directory).
 
 .EXAMPLE
-    irm https://runepm.com/install.ps1 | iex
+    irm https://raw.githubusercontent.com/iglsh/igel/master/installers/install.ps1 | iex
 
 .EXAMPLE
-    & ([scriptblock]::Create((irm https://runepm.com/install.ps1))) -Version 2027.0 -To "C:\Tools\Igel"
+    & ([scriptblock]::Create((irm https://raw.githubusercontent.com/iglsh/igel/master/installers/install.ps1))) -Version 2027.0 -To "C:\Tools\Igel"
 #>
 
 [CmdletBinding()]
@@ -63,12 +63,16 @@ if ([Net.SecurityProtocolType].GetMember("Tls13").Count -gt 0) {
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls13
 }
 
-$Repo = "runepm/igel"
+$Repo = "iglsh/igel"
 
 # Detect OS
 if ($PSVersionTable.PSEdition -eq "Core" -and (-not $IsWindows)) {
     if ($IsLinux) {
         $os = "unknown-linux-gnu"
+        if ((Get-Command ldd -ErrorAction SilentlyContinue) -and
+            ((& ldd --version 2>&1 | Out-String) -match 'musl')) {
+            $os = "unknown-linux-musl"
+        }
         $binExt = ""
     } elseif ($IsMacOS) {
         $os = "apple-darwin"
@@ -138,7 +142,22 @@ try {
     try {
         Invoke-WebRequest -Uri $archiveUrl -OutFile $archiveDest -UseBasicParsing
     } catch {
-        Die "download failed: $archiveUrl`n$($_.Exception.Message)"
+        if ($Version -ne "latest" -or $env:IGEL_DOWNLOAD_BASE) {
+            Die "download failed: $archiveUrl`n$($_.Exception.Message)"
+        }
+        try {
+            $releases = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases?per_page=1"
+            $tag = @($releases)[0].tag_name
+            if ($tag -notmatch '^v[0-9][0-9A-Za-z.-]*$') {
+                Die "no releases found at https://github.com/$Repo/releases"
+            }
+            $base = "https://github.com/$Repo/releases/download/$tag"
+            $archiveUrl = "$base/$archive"
+            $sha256Url = "$archiveUrl.sha256"
+            Invoke-WebRequest -Uri $archiveUrl -OutFile $archiveDest -UseBasicParsing
+        } catch {
+            Die "download failed: $archiveUrl`n$($_.Exception.Message)"
+        }
     }
 
     # Download checksum

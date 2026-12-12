@@ -1,14 +1,14 @@
 #!/bin/sh
 # Installs the latest (or a given) release of Igel.
 #
-#   curl -fsSL https://runepm.com/install.sh | sh
-#   curl -fsSL https://runepm.com/install.sh | sh -s -- --version 2027.0 --to ~/.local/bin
+#   curl -fsSL https://raw.githubusercontent.com/iglsh/igel/master/installers/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/iglsh/igel/master/installers/install.sh | sh -s -- --version 2027.0 --to ~/.local/bin
 #
 # Downloads the release archive for this machine from GitHub, checks it
 # against its published SHA-256, and puts `igl` in ~/.igel/bin (or --to).
 set -eu
 
-REPO="runepm/igel"
+REPO="iglsh/igel"
 VERSION="${IGEL_VERSION:-latest}"
 DEST="${IGEL_INSTALL_DIR:-$HOME/.igel/bin}"
 
@@ -27,7 +27,7 @@ usage() {
     cat <<'EOF'
 Installs Igel.
 
-  curl -fsSL https://runepm.com/install.sh | sh -s -- [options]
+  curl -fsSL https://raw.githubusercontent.com/iglsh/igel/master/installers/install.sh | sh -s -- [options]
 
 Options:
   --version <v>  a release, e.g. 2027.0 or v2027.1.0-rc.1 (default: the latest)
@@ -69,20 +69,20 @@ fi
 case "$(uname -s)" in
     Linux)
         os="unknown-linux-gnu"
-        # The Linux builds link glibc dynamically.
+        # Select the archive matching the host C library.
         if ldd --version 2>&1 | grep -qi musl; then
-            die "no prebuilt Igel for musl-based Linux (e.g. Alpine) yet; build it with: cargo install --locked --git https://github.com/$REPO igel-cli"
+            os="unknown-linux-musl"
         fi
         ;;
     Darwin) os="apple-darwin" ;;
     MINGW*|MSYS*|CYGWIN*)
-        die "on Windows, install from PowerShell: irm https://runepm.com/install.ps1 | iex" ;;
-    *) die "no prebuilt Igel for $(uname -s); build it with: cargo install --locked --git https://github.com/$REPO igel-cli" ;;
+        die "on Windows, install from PowerShell: irm https://raw.githubusercontent.com/iglsh/igel/master/installers/install.ps1 | iex" ;;
+    *) die "no prebuilt Igel for $(uname -s); build it with: cargo install --locked --git https://github.com/$REPO igel" ;;
 esac
 case "$(uname -m)" in
     x86_64|amd64) arch="x86_64" ;;
     arm64|aarch64) arch="aarch64" ;;
-    *) die "no prebuilt Igel for $(uname -m); build it with: cargo install --locked --git https://github.com/$REPO igel-cli" ;;
+    *) die "no prebuilt Igel for $(uname -m); build it with: cargo install --locked --git https://github.com/$REPO igel" ;;
 esac
 # A shell running under Rosetta on Apple silicon reports x86_64: install the
 # native build.
@@ -126,10 +126,19 @@ trap 'rm -rf "$tmp"' EXIT
 
 say "downloading Igel ($VERSION, $target)"
 if ! fetch "$base/$archive" "$tmp/$archive"; then
-    if [ "$VERSION" = "latest" ] || [ -n "${IGEL_DOWNLOAD_BASE:-}" ]; then
-        die "download failed: $base/$archive"
+    # GitHub's latest endpoint excludes prereleases.
+    if [ "$VERSION" = "latest" ] && [ -z "${IGEL_DOWNLOAD_BASE:-}" ] \
+        && fetch "https://api.github.com/repos/$REPO/releases?per_page=1" "$tmp/releases.json"; then
+        tag="$(sed -n 's/^[[:space:]]*"tag_name": "\(v[0-9][0-9A-Za-z.-]*\)".*/\1/p' "$tmp/releases.json" | head -n 1)"
+        if [ -n "$tag" ]; then
+            base="https://github.com/$REPO/releases/download/$tag"
+            fetch "$base/$archive" "$tmp/$archive" || die "download failed: $base/$archive"
+        else
+            die "no releases found at https://github.com/$REPO/releases"
+        fi
+    else
+        die "download failed: $base/$archive (see https://github.com/$REPO/releases)"
     fi
-    die "download failed: $base/$archive (is $VERSION a release? see https://github.com/$REPO/releases)"
 fi
 fetch "$base/$archive.sha256" "$tmp/$archive.sha256" || die "checksum download failed: $base/$archive.sha256"
 
