@@ -6,6 +6,7 @@ on:
 
 permissions:
   contents: write
+  pull-requests: write
 
 env:
   CARGO_TERM_COLOR: always
@@ -29,10 +30,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           submodules: recursive
           token: ${{ secrets.IGLBOT_TOKEN || github.token }}
 
       - uses: dtolnay/rust-toolchain@stable
+
+      - name: Repair Cargo.lock if needed
+        uses: ./.github/actions/repair-lockfile
+        with:
+          token: ${{ secrets.IGLBOT_TOKEN || github.token }}
 
       - name: Install native cross tools
         run: |
@@ -90,6 +97,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           submodules: recursive
           token: ${{ secrets.IGLBOT_TOKEN || github.token }}
       - uses: actions/download-artifact@v4

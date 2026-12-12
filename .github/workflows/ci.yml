@@ -6,7 +6,8 @@ on:
   pull_request:
 
 permissions:
-  contents: read
+  contents: write
+  pull-requests: write
 
 env:
   CARGO_TERM_COLOR: always
@@ -21,11 +22,17 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           submodules: recursive
           token: ${{ secrets.IGLBOT_TOKEN || github.token }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      - name: Repair Cargo.lock if needed
+        uses: ./.github/actions/repair-lockfile
+        with:
+          token: ${{ secrets.IGLBOT_TOKEN || github.token }}
+
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
@@ -47,6 +54,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           submodules: recursive
           token: ${{ secrets.IGLBOT_TOKEN || github.token }}
       - uses: dtolnay/rust-toolchain@stable
@@ -56,6 +64,11 @@ jobs:
         if: runner.os == 'macOS'
         with:
           components: rust-src, clippy, rustfmt
+      - name: Repair Cargo.lock if needed
+        uses: ./.github/actions/repair-lockfile
+        with:
+          token: ${{ secrets.IGLBOT_TOKEN || github.token }}
+
       - uses: Swatinem/rust-cache@v2
       # .cargo/config.toml links aarch64-apple-darwin with lld.
       - if: runner.os == 'macOS'
@@ -103,11 +116,17 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           submodules: recursive
           token: ${{ secrets.IGLBOT_TOKEN || github.token }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+      - name: Repair Cargo.lock if needed
+        uses: ./.github/actions/repair-lockfile
+        with:
+          token: ${{ secrets.IGLBOT_TOKEN || github.token }}
+
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo build --release -p igel-cli
@@ -158,9 +177,15 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           submodules: recursive
           token: ${{ secrets.IGLBOT_TOKEN || github.token }}
       - uses: dtolnay/rust-toolchain@1.89
+      - name: Repair Cargo.lock if needed
+        uses: ./.github/actions/repair-lockfile
+        with:
+          token: ${{ secrets.IGLBOT_TOKEN || github.token }}
+
       - uses: Swatinem/rust-cache@v2
       - run: cargo check --locked --workspace
 
@@ -170,9 +195,15 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           submodules: recursive
           token: ${{ secrets.IGLBOT_TOKEN || github.token }}
       - uses: dtolnay/rust-toolchain@stable
+      - name: Repair Cargo.lock if needed
+        uses: ./.github/actions/repair-lockfile
+        with:
+          token: ${{ secrets.IGLBOT_TOKEN || github.token }}
+
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release -p igel-cli
       - run: ./target/release/igl build --release
@@ -186,9 +217,15 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           submodules: recursive
           token: ${{ secrets.IGLBOT_TOKEN || github.token }}
       - uses: dtolnay/rust-toolchain@stable
+      - name: Repair Cargo.lock if needed
+        uses: ./.github/actions/repair-lockfile
+        with:
+          token: ${{ secrets.IGLBOT_TOKEN || github.token }}
+
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release -p igel-cli -p igel-bench
       - run: >
