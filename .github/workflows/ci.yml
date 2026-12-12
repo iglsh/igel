@@ -19,7 +19,7 @@ jobs:
   lint:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
           token: ${{ secrets.IGLBOT_TOKEN || github.token }}
@@ -45,7 +45,7 @@ jobs:
             name: windows
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
           token: ${{ secrets.IGLBOT_TOKEN || github.token }}
@@ -101,7 +101,7 @@ jobs:
     # Release binaries are built for Windows: keep the code compiling there.
     runs-on: windows-2022
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
           token: ${{ secrets.IGLBOT_TOKEN || github.token }}
@@ -156,7 +156,7 @@ jobs:
   msrv:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
           token: ${{ secrets.IGLBOT_TOKEN || github.token }}
@@ -168,7 +168,7 @@ jobs:
     # Igel builds and tests itself.
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
           token: ${{ secrets.IGLBOT_TOKEN || github.token }}
@@ -184,7 +184,7 @@ jobs:
     # noisy to gate on; use `igel-bench compare` on a quiet machine for that).
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
           token: ${{ secrets.IGLBOT_TOKEN || github.token }}

@@ -27,7 +27,7 @@ jobs:
           - target: x86_64-pc-windows-msvc
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
           token: ${{ secrets.IGLBOT_TOKEN || github.token }}
@@ -88,7 +88,7 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
           token: ${{ secrets.IGLBOT_TOKEN || github.token }}
