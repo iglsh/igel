@@ -5,15 +5,10 @@ on:
     tags: ["v*"]
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
-  GIT_AUTHOR_NAME: "iglbot"
-  GIT_AUTHOR_EMAIL: "iglbot@byjonas.dev"
-  GIT_COMMITTER_NAME: "iglbot"
-  GIT_COMMITTER_EMAIL: "iglbot@byjonas.dev"
 
 jobs:
   build:
@@ -21,48 +16,50 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - target: x86_64-unknown-linux-gnu
-          - target: aarch64-unknown-linux-gnu
-          - target: x86_64-apple-darwin
-          - target: aarch64-apple-darwin
-          - target: x86_64-pc-windows-msvc
-    runs-on: ubuntu-24.04
+          - { target: x86_64-unknown-linux-gnu, runner: ubuntu-24.04 }
+          - { target: aarch64-unknown-linux-gnu, runner: ubuntu-24.04-arm }
+          - { target: x86_64-unknown-linux-musl, runner: ubuntu-24.04 }
+          - { target: aarch64-unknown-linux-musl, runner: ubuntu-24.04-arm }
+          - { target: x86_64-apple-darwin, runner: macos-15-intel }
+          - { target: aarch64-apple-darwin, runner: macos-15 }
+          - { target: x86_64-pc-windows-msvc, runner: windows-2022 }
+          - { target: aarch64-pc-windows-msvc, runner: windows-11-arm }
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           submodules: recursive
           token: ${{ secrets.IGLBOT_TOKEN || github.token }}
-
       - uses: dtolnay/rust-toolchain@stable
-
-      - name: Repair Cargo.lock if needed
-        uses: ./.github/actions/repair-lockfile
         with:
-          token: ${{ secrets.IGLBOT_TOKEN || github.token }}
-
-      - name: Install native cross tools
+          targets: ${{ matrix.target }}
+      - name: Install LLD for Apple Silicon
+        if: matrix.target == 'aarch64-apple-darwin'
+        run: brew install lld
+      - name: Install musl C toolchain
+        if: endsWith(matrix.target, '-musl')
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang lld llvm pkg-config
-
-      - name: Build Igel for the runner
-        env:
-          IGEL_BUILD_COMMIT: ${{ github.sha }}
-        run: |
-          cargo build --release --locked -p igel-cli
-          version=$(target/release/igl --version | awk '{ print $2 }')
-          test "${GITHUB_REF_NAME#v}" = "$version"
-          target/release/igl --color never help >/dev/null
-
-      - name: Cross-compile the release executable
+          sudo apt-get install -y musl-tools
+      - name: Build and verify Igel
+        shell: bash
         env:
           IGEL_BUILD_COMMIT: ${{ github.sha }}
           TARGET_TRIPLE: ${{ matrix.target }}
         run: |
-          target/release/igl cross build --builder igl --target "$TARGET_TRIPLE" \
-            --compiler rustc --release --locked -p igel-cli --bin igl --target-dir "$RUNNER_TEMP/igel-build"
-
+          if [[ "$TARGET_TRIPLE" == *-musl ]]; then
+            target_key="${TARGET_TRIPLE//-/_}"
+            export "CC_$target_key=musl-gcc"
+            export "CARGO_TARGET_${target_key^^}_LINKER=musl-gcc"
+          fi
+          cargo build --release --locked -p igel --bin igl --target "$TARGET_TRIPLE"
+          bin=igl
+          if [[ "$TARGET_TRIPLE" == *-windows-* ]]; then bin=igl.exe; fi
+          executable="target/$TARGET_TRIPLE/release/$bin"
+          version=$("$executable" --version | awk '{ print $2 }')
+          test "${GITHUB_REF_NAME#v}" = "$version"
+          "$executable" --color never help >/dev/null
+          "$executable" self-update --help >/dev/null
       - name: Package
         shell: bash
         env:
@@ -72,20 +69,16 @@ jobs:
           mkdir "$name"
           bin=igl
           if [[ "$TARGET_TRIPLE" == *-windows-* ]]; then bin=igl.exe; fi
-          bin_path="$RUNNER_TEMP/igel-build/$TARGET_TRIPLE/release/$bin"
-          test -f "$bin_path"
-          cp "$bin_path" CHANGELOG.md README.md LICENSE-MIT.md LICENSE-APACHE.md "$name/"
-
-          if [[ "$(rustc -vV | sed -n 's/^host: //p')" == "$TARGET_TRIPLE" ]]; then
-            "$name/$bin" --version
-            "$name/$bin" --color never help >/dev/null
-          fi
-
+          cp "target/$TARGET_TRIPLE/release/$bin" CHANGELOG.md README.md LICENSE-MIT.md LICENSE-APACHE.md "$name/"
           tar -czf "$name.tar.gz" "$name"
-          sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
-          sha256sum --check "$name.tar.gz.sha256"
-
-      - uses: actions/upload-artifact@v4
+          if command -v sha256sum >/dev/null; then
+            sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
+            sha256sum --check "$name.tar.gz.sha256"
+          else
+            shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"
+            shasum -a 256 --check "$name.tar.gz.sha256"
+          fi
+      - uses: actions/upload-artifact@v7
         with:
           name: igel-${{ matrix.target }}
           path: igel-${{ matrix.target }}.tar.gz*
@@ -94,13 +87,11 @@ jobs:
   publish:
     needs: build
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          submodules: recursive
-          token: ${{ secrets.IGLBOT_TOKEN || github.token }}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
@@ -114,11 +105,37 @@ jobs:
             END { if (!found) exit 1 }
           ' CHANGELOG.md > notes.md
           test -s notes.md
-          cat notes.md
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           token: ${{ secrets.IGLBOT_TOKEN || github.token }}
           files: dist/*
           body_path: notes.md
           prerelease: ${{ contains(github.ref_name, '-') }}
+          make_latest: ${{ !contains(github.ref_name, '-') }}
           fail_on_unmatched_files: true
+
+  publish-crates:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          token: ${{ secrets.IGLBOT_TOKEN || github.token }}
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Publish compiler and Igel crates
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CRATESIO_TOKEN }}
+        run: |
+          if [[ -z "$CARGO_REGISTRY_TOKEN" ]]; then
+            echo "::error::CRATESIO_TOKEN is required to publish Igel"
+            exit 1
+          fi
+          (
+            cd urc
+            bash ../.github/scripts/publish-crates.sh 0.1.0 \
+              urc-span urc-syntax urc-resolve urc-hir urc-ty urc-mir hyprlift urc-codegen igel-urc
+          )
+          bash .github/scripts/publish-crates.sh "${GITHUB_REF_NAME#v}" \
+            igel-common igel-manifest igel-graph igel-fingerprint igel-compiler igel-cas \
+            igel-registry igel-resolver igel-scheduler igel

@@ -4,13 +4,18 @@ All notable changes to Igel are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 Igel uses `YEAR.MINOR.PATCH` for stable versions. Release candidates append
-`-rc.N` and are selected explicitly in the installer.
+`-rc.N` and can be selected explicitly in the installer.
 
 ## [2027.1.0-rc.1] - Unreleased
 
 The first test release for the 2027 line, against the 0.1.0 preview.
 
 ### Added
+
+- `igl self-update` checks and installs checksummed Igel releases from
+  `iglsh/igel`, with support for release candidates.
+- Release archives for x86-64 and ARM64 on Windows, macOS, and Linux,
+  including musl Linux. The CLI is published on crates.io as `igel`.
 
 - Built-in cross-compilation through Hyprcross, with 40 advertised targets
   across Linux, macOS, Windows, Android, FreeBSD, WebAssembly and bare metal.
