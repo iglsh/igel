@@ -261,6 +261,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "colored"
+version = "3.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "faf9468729b8cbcea668e36183cb69d317348c2e08e994829fb56ebfdfbaac34"
+dependencies = [
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "compression-codecs"
 version = "0.4.49"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -288,6 +297,18 @@ dependencies = [
  "once_cell",
  "unicode-width",
  "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "console"
+version = "0.16.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dd750a4de70c5061be919fd94fc5a79d6edb134ca5c1b18e0826c8de9e4f72f3"
+dependencies = [
+ "encode_unicode",
+ "libc",
+ "unicode-width",
+ "windows-link 0.101.0",
 ]
 
 [[package]]
@@ -707,8 +728,8 @@ version = "2027.1.0-rc.1"
 dependencies = [
  "anyhow",
  "clap",
- "colored",
- "console",
+ "colored 3.1.1",
+ "console 0.16.8",
  "dunce",
  "indicatif",
  "libc",
@@ -892,8 +913,8 @@ dependencies = [
  "blake3",
  "clap",
  "clap_complete",
- "colored",
- "console",
+ "colored 2.2.0",
+ "console 0.15.11",
  "crossbeam-channel",
  "flate2",
  "glob",
@@ -1018,7 +1039,7 @@ version = "2027.1.0-rc.1"
 dependencies = [
  "bincode",
  "cfg-expr",
- "colored",
+ "colored 2.2.0",
  "igel-common",
  "igel-manifest",
  "igel-registry",
@@ -1035,7 +1056,7 @@ dependencies = [
 name = "igel-scheduler"
 version = "2027.1.0-rc.1"
 dependencies = [
- "console",
+ "console 0.15.11",
  "crossbeam-channel",
  "igel-cas",
  "igel-common",
@@ -1069,7 +1090,7 @@ version = "0.17.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "183b3088984b400f4cfac3620d5e076c84da5364016b4f49473de574b2586235"
 dependencies = [
- "console",
+ "console 0.15.11",
  "number_prefix",
  "portable-atomic",
  "unicode-width",
@@ -2384,6 +2405,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5"
 
 [[package]]
+name = "windows-link"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f4e57b2aae53a240c62b65069a63eaf8d5fa747f5d0d8e670c5210a98847bce4"
+
+[[package]]
 name = "windows-sys"
 version = "0.52.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2407,7 +2434,7 @@ version = "0.61.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
 dependencies = [
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
