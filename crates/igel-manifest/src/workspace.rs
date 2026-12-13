@@ -2,7 +2,7 @@ use crate::dependency::DependencySpec;
 use crate::error::ManifestError;
 use glob::glob;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -65,14 +65,21 @@ pub fn find_enclosing_workspace(
         if igel_common::manifest_file::has_manifest(&cur)
             && let Some(ws) = load(&cur)
         {
-            let is_member = ws
-                .resolve_members(&cur)
-                .unwrap_or_default()
-                .iter()
-                .any(|d| {
-                    igel_common::fsutil::canonicalize(d).unwrap_or_else(|_| d.clone()) == dir_canon
-                });
-            if is_member {
+            let matches_directory = |paths: Vec<PathBuf>| {
+                paths.iter().any(|path| {
+                    igel_common::fsutil::canonicalize(path).unwrap_or_else(|_| path.clone())
+                        == dir_canon
+                })
+            };
+            let excluded = ws.excluded_paths(&cur).iter().any(|path| {
+                let exclusion =
+                    igel_common::fsutil::canonicalize(path).unwrap_or_else(|_| path.clone());
+                dir_canon.starts_with(exclusion)
+            });
+            if !excluded
+                && (matches_directory(ws.expand(&cur, &ws.members).unwrap_or_default())
+                    || matches_directory(ws.resolve_members(&cur).unwrap_or_default()))
+            {
                 return Some((cur, ws));
             }
         }
@@ -84,16 +91,74 @@ pub fn find_enclosing_workspace(
 
 impl WorkspaceManifest {
     pub fn resolve_members(&self, root: &Path) -> Result<Vec<PathBuf>, ManifestError> {
-        self.expand(root, &self.members)
+        let mut members = self.expand(root, &self.members)?;
+        let canonical = |path: &Path| {
+            igel_common::fsutil::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+        };
+        let canonical_root = canonical(root);
+        let excluded: Vec<_> = self
+            .excluded_paths(root)
+            .iter()
+            .map(|path| canonical(path))
+            .collect();
+        let mut seen: HashSet<_> = members.iter().map(|path| canonical(path)).collect();
+        if Self::package_at(root).is_some_and(|manifest| manifest.package.is_some())
+            && seen.insert(canonical_root.clone())
+        {
+            members.push(root.to_path_buf());
+        }
+        let mut index = 0;
+        while index < members.len() {
+            let member = &members[index];
+            index += 1;
+            let Some(manifest) = Self::package_at(member) else {
+                continue;
+            };
+            let paths: Vec<_> = manifest
+                .dependencies
+                .values()
+                .filter_map(|dep| crate::effective_spec(dep, member, root, Some(self)).path)
+                .collect();
+            for path in paths {
+                let path = canonical(&path);
+                if !path.starts_with(&canonical_root)
+                    || excluded.iter().any(|excluded| path.starts_with(excluded))
+                    || seen.contains(&path)
+                {
+                    continue;
+                }
+                let Some(manifest) = Self::package_at(&path) else {
+                    continue;
+                };
+                let Some(package) = manifest.package else {
+                    continue;
+                };
+                if manifest.workspace.is_some()
+                    || package
+                        .workspace
+                        .as_ref()
+                        .is_some_and(|explicit| canonical(&path.join(explicit)) != canonical_root)
+                {
+                    continue;
+                }
+                seen.insert(path.clone());
+                members.push(path);
+            }
+        }
+        members.sort();
+        Ok(members)
+    }
+
+    fn package_at(dir: &Path) -> Option<crate::Manifest> {
+        crate::Manifest::from_path(&igel_common::manifest_file::manifest_in(dir)).ok()
     }
 
     pub fn resolve_default_members(&self, root: &Path) -> Result<Vec<PathBuf>, ManifestError> {
         self.expand(root, &self.default_members)
     }
 
-    fn expand(&self, root: &Path, patterns: &[String]) -> Result<Vec<PathBuf>, ManifestError> {
-        let excluded: Vec<PathBuf> = self
-            .exclude
+    fn excluded_paths(&self, root: &Path) -> Vec<PathBuf> {
+        self.exclude
             .iter()
             .flat_map(|pattern| {
                 glob(&root.join(pattern).to_string_lossy())
@@ -101,14 +166,20 @@ impl WorkspaceManifest {
                     .flatten()
                     .flatten()
             })
-            .collect();
+            .collect()
+    }
+
+    fn expand(&self, root: &Path, patterns: &[String]) -> Result<Vec<PathBuf>, ManifestError> {
+        let excluded = self.excluded_paths(root);
 
         let mut paths = Vec::new();
         for pattern in patterns {
             // A plain path: `glob` would stat every directory from the root down to it.
             if !pattern.contains(['*', '?', '[']) {
                 let path: PathBuf = root.join(pattern).components().collect();
-                if igel_common::manifest_file::has_manifest(&path) && !excluded.contains(&path) {
+                if igel_common::manifest_file::has_manifest(&path)
+                    && !excluded.iter().any(|excluded| path.starts_with(excluded))
+                {
                     paths.push(path);
                 }
                 continue;
@@ -118,7 +189,7 @@ impl WorkspaceManifest {
                 match entry {
                     Ok(path) => {
                         if igel_common::manifest_file::has_manifest(&path)
-                            && !excluded.contains(&path)
+                            && !excluded.iter().any(|excluded| path.starts_with(excluded))
                         {
                             paths.push(path);
                         }
@@ -153,6 +224,49 @@ mod tests {
         assert_eq!(ws.members, vec!["crates/*"]);
         assert_eq!(ws.package.unwrap().version.unwrap().to_string(), "1.0.0");
         assert!(ws.dependencies.contains_key("serde"));
+    }
+
+    #[test]
+    fn path_dependencies_inside_the_workspace_inherit_membership() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = igel_common::fsutil::canonicalize(dir.path()).unwrap();
+        std::fs::write(
+            root.join("Cargo.toml"),
+            "[workspace]\nmembers = ['app']\nexclude = ['vendor']\n[workspace.package]\nedition = '2024'",
+        ).unwrap();
+        for (name, deps) in [
+            ("app", "helper = { path = '../helper' }"),
+            ("helper", "shim = { path = '../shim' }"),
+            ("shim", "excluded = { path = '../vendor/excluded' }"),
+            ("vendor/excluded", ""),
+        ] {
+            let path = root.join(name);
+            std::fs::create_dir_all(&path).unwrap();
+            std::fs::write(
+                path.join("Cargo.toml"),
+                format!(
+                    "[package]\nname = '{}'\nedition.workspace = true\n[dependencies]\n{deps}",
+                    name.rsplit('/').next().unwrap()
+                ),
+            )
+            .unwrap();
+        }
+        let workspace = crate::Manifest::from_path(&root.join("Cargo.toml"))
+            .unwrap()
+            .workspace
+            .unwrap();
+        assert_eq!(
+            workspace.resolve_members(&root).unwrap(),
+            [root.join("app"), root.join("helper"), root.join("shim")],
+        );
+        let shim = root.join("shim");
+        let manifest = crate::Manifest::from_path(&shim.join("Cargo.toml")).unwrap();
+        let (owner, workspace) = find_enclosing_workspace(&shim, &manifest).unwrap();
+        assert_eq!(owner, root);
+        assert_eq!(
+            manifest.package.unwrap().edition_in(Some(&workspace)),
+            "2024"
+        );
     }
 
     #[test]

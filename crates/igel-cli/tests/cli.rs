@@ -4170,6 +4170,32 @@ fn workspace_inheritance_works_from_a_igel_toml_root() {
 }
 
 #[test]
+fn implicit_path_proc_macros_inherit_the_workspace_edition() {
+    let p = Project::new();
+    p.write(
+        "Cargo.toml",
+        "[workspace]\nmembers = ['app']\nresolver = '2'\n[workspace.package]\nedition = '2024'\nversion = '0.1.0'\n",
+    );
+    p.write(
+        "app/Cargo.toml",
+        "[package]\nname = 'app'\nedition.workspace = true\nversion.workspace = true\n[dependencies]\nhelper = { path = '../helper' }\n",
+    );
+    p.write(
+        "helper/Cargo.toml",
+        "[package]\nname = 'helper'\nedition.workspace = true\nversion.workspace = true\n[lib]\nproc-macro = true\n",
+    );
+    p.write(
+        "helper/src/lib.rs",
+        "use proc_macro::TokenStream; #[proc_macro] pub fn answer(_: TokenStream) -> TokenStream { \"42\".parse().unwrap() }",
+    );
+    p.write(
+        "app/src/main.rs",
+        "fn main() { println!(\"{}\", helper::answer!()); }",
+    );
+    assert!(p.ok(&["run", "-p", "app"]).contains("42"));
+}
+
+#[test]
 fn when_both_files_are_manifests_igel_toml_wins_and_a_settings_only_one_does_not() {
     let p = Project::new();
     p.write(
