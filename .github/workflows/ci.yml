@@ -131,6 +131,40 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo build --release -p igel
       - run: ./target/release/igl.exe --version
+      - name: Link Linux musl on Windows through a response file
+        shell: pwsh
+        run: |
+          rustup target add x86_64-unknown-linux-musl
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $igl = (Resolve-Path target/release/igl.exe).Path
+          $probe = Join-Path $env:RUNNER_TEMP 'musl response file'
+          New-Item -ItemType Directory -Path $probe | Out-Null
+          $targetLib = rustc --target x86_64-unknown-linux-musl --print target-libdir
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $unwind = Join-Path $targetLib 'self-contained'
+          if (!(Test-Path (Join-Path $unwind 'libunwind.a'))) {
+            throw "Rust target does not contain libunwind.a in $unwind"
+          }
+          Push-Location $probe
+          @(
+            '-L',
+            ('"' + $unwind + '"'),
+            '-lunwind'
+          ) | Set-Content -Encoding utf8NoBOM linker.rsp
+          @'
+          #![no_std]
+          #![no_main]
+          #[panic_handler]
+          fn panic(_: &core::panic::PanicInfo<'_>) -> ! { loop {} }
+          #[no_mangle]
+          pub extern "C" fn _start() -> ! { loop {} }
+          '@ | Set-Content -Encoding utf8NoBOM main.rs
+          rustc --target x86_64-unknown-linux-musl --emit=obj -C panic=abort main.rs -o main.o
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $igl __hyprlnk -flavor gnu main.o '-Bstatic' '@linker.rsp' '-o' probe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (!(Test-Path probe)) { throw 'ELF executable missing' }
+          Pop-Location
       - name: Smoke test (new, add, build, run, test, cached rebuild)
         shell: bash
         run: |
