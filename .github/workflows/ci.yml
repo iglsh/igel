@@ -97,6 +97,7 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           python3 urc/tools/upstream_std_smoke.py --urc urc/target/debug/urc --sysroot upstream-std --report urc-upstream-std.json
+          python3 urc/tools/upstream_std_tests.py --urc urc/target/debug/urc --sysroot upstream-std --report urc-upstream-std-tests.json
           python3 urc/tools/upstream_igel_smoke.py --igl target/debug/igl --urc urc/target/debug/urc --sysroot upstream-std --report urc-upstream-igel.json
           python3 urc/tools/network_smoke.py --igl target/debug/igl --urc urc/target/debug/urc --sysroot upstream-std --report urc-upstream-http.json
       - name: Upload upstream std compatibility evidence
@@ -107,6 +108,7 @@ jobs:
           path: |
             upstream-std/build-report.json
             urc-upstream-std.json
+            urc-upstream-std-tests.json
             urc-upstream-igel.json
             urc-upstream-http.json
 
