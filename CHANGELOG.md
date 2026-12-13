@@ -6,6 +6,11 @@ All notable changes to Igel are recorded here. The format follows
 Igel uses `YEAR.MINOR.PATCH` for stable versions. Release candidates append
 `-rc.N` and can be selected explicitly in the installer.
 
+## [2027.1.0-rc.3] - 2026-12-13
+
+- Preserve Windows library paths in long cross-link commands, including Linux musl builds.
+- Download rebuilt platform SDKs into a versioned cache.
+
 ## [2027.1.0-rc.2] - 2026-12-13
 
 - Fix native SDK extraction and linking for Windows-to-musl and Windows-to-macOS builds.

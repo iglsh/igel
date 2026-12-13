@@ -768,7 +768,7 @@ dependencies = [
 
 [[package]]
 name = "hyprcross"
-version = "2027.1.0-rc.2"
+version = "2027.1.0-rc.3"
 dependencies = [
  "anyhow",
  "clap",
@@ -800,7 +800,7 @@ dependencies = [
 
 [[package]]
 name = "hyprlnk"
-version = "2027.1.0-rc.2"
+version = "2027.1.0-rc.3"
 dependencies = [
  "hashbrown",
  "libc",
@@ -919,7 +919,7 @@ dependencies = [
 
 [[package]]
 name = "igel"
-version = "2027.1.0-rc.2"
+version = "2027.1.0-rc.3"
 dependencies = [
  "anyhow",
  "blake3",
@@ -962,7 +962,7 @@ dependencies = [
 
 [[package]]
 name = "igel-bench"
-version = "2027.1.0-rc.2"
+version = "2027.1.0-rc.3"
 dependencies = [
  "anyhow",
  "clap",
@@ -975,7 +975,7 @@ dependencies = [
 
 [[package]]
 name = "igel-cas"
-version = "2027.1.0-rc.2"
+version = "2027.1.0-rc.3"
 dependencies = [
  "blake3",
  "flate2",
@@ -996,7 +996,7 @@ dependencies = [
 
 [[package]]
 name = "igel-common"
-version = "2027.1.0-rc.2"
+version = "2027.1.0-rc.3"
 dependencies = [
  "blake3",
  "dunce",
@@ -1015,7 +1015,7 @@ dependencies = [
 
 [[package]]
 name = "igel-compiler"
-version = "2027.1.0-rc.2"
+version = "2027.1.0-rc.3"
 dependencies = [
  "igel-common",
  "libc",
@@ -1027,7 +1027,7 @@ dependencies = [
 
 [[package]]
 name = "igel-fingerprint"
-version = "2027.1.0-rc.2"
+version = "2027.1.0-rc.3"
 dependencies = [
  "igel-common",
  "rayon",
@@ -1040,7 +1040,7 @@ dependencies = [
 
 [[package]]
 name = "igel-graph"
-version = "2027.1.0-rc.2"
+version = "2027.1.0-rc.3"
 dependencies = [
  "igel-common",
  "semver",
@@ -1048,7 +1048,7 @@ dependencies = [
 
 [[package]]
 name = "igel-manifest"
-version = "2027.1.0-rc.2"
+version = "2027.1.0-rc.3"
 dependencies = [
  "glob",
  "igel-common",
@@ -1061,7 +1061,7 @@ dependencies = [
 
 [[package]]
 name = "igel-registry"
-version = "2027.1.0-rc.2"
+version = "2027.1.0-rc.3"
 dependencies = [
  "bincode",
  "blake3",
@@ -1081,7 +1081,7 @@ dependencies = [
 
 [[package]]
 name = "igel-resolver"
-version = "2027.1.0-rc.2"
+version = "2027.1.0-rc.3"
 dependencies = [
  "bincode",
  "cfg-expr",
@@ -1100,7 +1100,7 @@ dependencies = [
 
 [[package]]
 name = "igel-scheduler"
-version = "2027.1.0-rc.2"
+version = "2027.1.0-rc.3"
 dependencies = [
  "console 0.15.11",
  "crossbeam-channel",

@@ -21,7 +21,7 @@ members = [
 exclude = ["rustc-runified", "hyprcross", "urc"]
 
 [workspace.package]
-version = "2027.1.0-rc.2"
+version = "2027.1.0-rc.3"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 rust-version = "1.89"
@@ -80,19 +80,19 @@ same-file = "1.0"
 dunce = "1.0"
 
 # Internal crates
-igel-common = { path = "crates/igel-common", version = "=2027.1.0-rc.2" }
-igel-manifest = { path = "crates/igel-manifest", version = "=2027.1.0-rc.2" }
-igel-graph = { path = "crates/igel-graph", version = "=2027.1.0-rc.2" }
-igel-fingerprint = { path = "crates/igel-fingerprint", version = "=2027.1.0-rc.2" }
-igel-scheduler = { path = "crates/igel-scheduler", version = "=2027.1.0-rc.2" }
-igel-compiler = { path = "crates/igel-compiler", version = "=2027.1.0-rc.2" }
-igel-cas = { path = "crates/igel-cas", version = "=2027.1.0-rc.2" }
-igel-registry = { path = "crates/igel-registry", version = "=2027.1.0-rc.2" }
-igel-resolver = { path = "crates/igel-resolver", version = "=2027.1.0-rc.2" }
-hyprlnk = { path = "hyprlnk", version = "=2027.1.0-rc.2" }
+igel-common = { path = "crates/igel-common", version = "=2027.1.0-rc.3" }
+igel-manifest = { path = "crates/igel-manifest", version = "=2027.1.0-rc.3" }
+igel-graph = { path = "crates/igel-graph", version = "=2027.1.0-rc.3" }
+igel-fingerprint = { path = "crates/igel-fingerprint", version = "=2027.1.0-rc.3" }
+igel-scheduler = { path = "crates/igel-scheduler", version = "=2027.1.0-rc.3" }
+igel-compiler = { path = "crates/igel-compiler", version = "=2027.1.0-rc.3" }
+igel-cas = { path = "crates/igel-cas", version = "=2027.1.0-rc.3" }
+igel-registry = { path = "crates/igel-registry", version = "=2027.1.0-rc.3" }
+igel-resolver = { path = "crates/igel-resolver", version = "=2027.1.0-rc.3" }
+hyprlnk = { path = "hyprlnk", version = "=2027.1.0-rc.3" }
 # Cross-compilation (`igl cross`, `--cross`), without the hyprlnk it would bring: Igel links
 # with its own.
-hyprcross = { path = "hyprcross", version = "=2027.1.0-rc.2", default-features = false }
+hyprcross = { path = "hyprcross", version = "=2027.1.0-rc.3", default-features = false }
 urc = { package = "igel-urc", path = "urc", version = "=0.1.1" }
 
 # Keep the embedded compiler as optimized as urc's standalone development build.
