@@ -6388,6 +6388,19 @@ fn coverage_counts_what_tests_run_including_programs_they_start() {
 }
 
 #[test]
+fn integration_tests_can_be_the_only_package_targets() {
+    let p = Project::new();
+    p.write(
+        "Cargo.toml",
+        "[package]\nname = \"integration-only\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    p.write("tests/it.rs", "#[test] fn integration_only() {}\n");
+    let out = p.igl(&["test", "--no-doc"]);
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(text(&out).contains("1 passed"), "{}", text(&out));
+}
+
+#[test]
 fn manifest_mistakes_cargo_refuses_are_refused_with_the_reason() {
     let p = Project::new();
     p.write("Cargo.toml", "[workspace]\nmembers = [\"a\", \"b\"]\n");

@@ -64,10 +64,15 @@ impl Member {
 }
 
 fn validate(manifest: &Manifest, path: &Path) -> Result<()> {
-    if manifest.lib.is_none() && manifest.bin.is_empty() {
+    if manifest.lib.is_none()
+        && manifest.bin.is_empty()
+        && manifest.example.is_empty()
+        && manifest.test.is_empty()
+        && manifest.bench.is_empty()
+    {
         bail!(
-            "failed to parse manifest at `{}`: no targets specified in the manifest; either \
-             src/lib.rs, src/main.rs, a [lib] section, or [[bin]] section must be present",
+            "failed to parse manifest at `{}`: no targets specified in the manifest; add a \
+             library, binary, example, integration test, or benchmark target",
             path.display()
         );
     }
