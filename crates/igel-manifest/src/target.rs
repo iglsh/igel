@@ -32,7 +32,7 @@ pub struct TargetSpec {
     pub test: Option<bool>,
     #[serde(default = "default_true")]
     pub bench: bool,
-    #[serde(default)]
+    #[serde(default, alias = "proc_macro")]
     pub proc_macro: bool,
     #[serde(flatten)]
     pub extra: std::collections::HashMap<String, toml::Value>,
@@ -83,6 +83,13 @@ mod tests {
             parsed, built,
             "auto-discovered targets must behave like declared ones"
         );
+    }
+
+    #[test]
+    fn legacy_proc_macro_key_enables_the_host_target() {
+        let target: TargetSpec = toml::from_str("proc_macro = true").unwrap();
+        assert!(target.proc_macro);
+        assert!(target.extra.is_empty());
     }
 
     #[test]
