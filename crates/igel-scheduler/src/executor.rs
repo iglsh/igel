@@ -2737,6 +2737,14 @@ impl UnitJob {
             // default. Every scheduled crate otherwise starts its own pool.
             let threads = self.frontend_threads.unwrap_or(1);
             cmd_builder = cmd_builder.env("RAYON_NUM_THREADS", &threads.to_string());
+            // An interface published before expansion can't know which of these the crate
+            // reads; its dependents need the values.
+            if let Some(output) = effective_build_output.as_ref()
+                && !output.env_vars.is_empty()
+            {
+                let names: Vec<&str> = output.env_vars.iter().map(|(k, _)| k.as_str()).collect();
+                cmd_builder = cmd_builder.env("URC_SCRIPT_ENV", &names.join(","));
+            }
             if !unit.is_build_script
                 && !unit.ext.for_host
                 && unit.crate_type != CrateType::ProcMacro
