@@ -130,6 +130,7 @@ pub fn resolve(
             }
             if let Some(t) = &dep.target
                 && !(opts.platform_matches)(t, host)
+                && (unify_host || !(opts.platform_matches)(t, true))
             {
                 continue;
             }
@@ -171,7 +172,7 @@ pub fn resolve(
         }
     }
 
-    let features = states
+    let features: BTreeMap<UnitRef, Vec<String>> = states
         .into_iter()
         .map(|(unit, st)| {
             let names: Vec<String> = st
@@ -182,6 +183,11 @@ pub fn resolve(
             (unit, names)
         })
         .collect();
+    let (features, edges) = if unify_host {
+        (features, edges)
+    } else {
+        split_host(pkgs, &root_pkgs, features, &edges, opts)
+    };
     FeatureResolution {
         features,
         unknown_features: unknown.into_iter().collect(),
@@ -191,6 +197,49 @@ pub fn resolve(
             .map(|(from, to, dep)| Edge { from, to, dep })
             .collect(),
     }
+}
+
+/// Resolver 1 gives a package the same features everywhere, but what a build script or a
+/// procedural macro uses still runs on the host: such uses are units of their own.
+fn split_host(
+    pkgs: &[PackageView],
+    roots: &BTreeSet<usize>,
+    unified: BTreeMap<UnitRef, Vec<String>>,
+    unified_edges: &BTreeSet<(UnitRef, UnitRef, usize)>,
+    opts: &FeatureOptions<'_>,
+) -> (
+    BTreeMap<UnitRef, Vec<String>>,
+    BTreeSet<(UnitRef, UnitRef, usize)>,
+) {
+    let mut features = BTreeMap::new();
+    let mut edges = BTreeSet::new();
+    let mut queue: VecDeque<UnitRef> = roots.iter().map(|&root| (root, false)).collect();
+    while let Some(unit) = queue.pop_front() {
+        let (pi, host) = unit;
+        if features.contains_key(&unit) {
+            continue;
+        }
+        features.insert(unit, unified[&(pi, false)].clone());
+        let first = ((pi, false), (0, false), 0);
+        for &(from, (child, _), di) in unified_edges.range(first..) {
+            if from != (pi, false) {
+                break;
+            }
+            let dep = &pkgs[pi].deps[di];
+            if host && dep.kind == DependencyKind::Dev
+                || dep
+                    .target
+                    .as_ref()
+                    .is_some_and(|t| !(opts.platform_matches)(t, host))
+            {
+                continue;
+            }
+            let on_host = host || dep.kind == DependencyKind::Build || pkgs[child].proc_macro;
+            edges.insert((unit, (child, on_host), di));
+            queue.push_back((child, on_host));
+        }
+    }
+    (features, edges)
 }
 
 fn signature(st: &State) -> (usize, bool, usize, usize) {
@@ -372,7 +421,7 @@ mod tests {
         assert_eq!(feats(&v2, 1, true), ["extra"]);
         let v1 = run(&pkgs, &[root(0)], 1);
         assert_eq!(feats(&v1, 1, false), ["extra"]);
-        assert!(!v1.features.contains_key(&(1, true)));
+        assert_eq!(feats(&v1, 1, true), ["extra"]);
     }
 
     #[test]
