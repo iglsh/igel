@@ -121,6 +121,11 @@ pub fn tag_cache_dir(dir: &Path) {
 
 /// Hard link (or copy) replacing `dest` atomically: readers never see a missing file.
 pub fn replace_with_link(src: &Path, dest: &Path) -> io::Result<()> {
+    // Nothing to replace: no detour over a temporary name. Besides being quicker, it never
+    // renames a link of a program that is being started, which macOS answers with SIGKILL.
+    if fs::hard_link(src, dest).is_ok() {
+        return Ok(());
+    }
     let tmp = temp_sibling(dest);
     let staged = match fs::hard_link(src, &tmp) {
         Ok(()) => Ok(()),

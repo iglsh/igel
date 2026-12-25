@@ -470,14 +470,21 @@ impl CasStore {
                 unique()
             ));
             let _ = fs::remove_file(&tmp);
-            if !options.adopt || fs::hard_link(src, &tmp).is_err() {
+            // An adopted file gets its final name at once: it may be a program that is being
+            // started, and macOS kills a process when a hard link of its file is renamed or
+            // removed during `exec`. The entry doesn't count until its manifest is written.
+            let adopted = options.adopt && fs::hard_link(src, &dest).is_ok();
+            let staged = if adopted { &dest } else { &tmp };
+            if !adopted && (!options.adopt || fs::hard_link(src, &tmp).is_err()) {
                 fs::copy(src, &tmp)?;
             }
-            let size = fs::metadata(&tmp)?.len();
+            let size = fs::metadata(staged)?.len();
             total_size += size;
-            let hash = hash_file(&tmp)?;
-            make_read_only(&tmp);
-            fs::rename(&tmp, &dest)?;
+            let hash = hash_file(staged)?;
+            make_read_only(staged);
+            if !adopted {
+                fs::rename(&tmp, &dest)?;
+            }
 
             artifacts.push(ArtifactEntry {
                 filename: file_name,
