@@ -193,14 +193,11 @@ impl Toolchain {
             out.push_str("compiler=urc\n");
             // Local compiler builds share a version string. Include the actual
             // executable so compiler fixes cannot reuse stale checked artifacts.
+            let digests = crate::settings::igel_home().join("cache/compiler-digests.json");
             out.push_str(&format!(
                 "urc={} {}\n",
                 self.exec.display(),
-                compiler_digest(
-                    &self.exec,
-                    &crate::settings::igel_home().join("cache/compiler-digests.json")
-                )
-                .unwrap_or_else(|_| "missing".into()),
+                compiler_digest(&self.exec, &digests).unwrap_or_else(|_| "missing".into()),
             ));
             // Bundled std/proc_macro sources are loaded at compile time, rather
             // than embedded in the executable. Editing them must invalidate
@@ -223,7 +220,7 @@ impl Toolchain {
                     out.push_str(&format!(
                         "urc-library={} {}\n",
                         root.display(),
-                        library_sources_digest(&root)
+                        library_sources_digest(&root, &digests)
                     ));
                 }
             }
@@ -430,7 +427,8 @@ impl Toolchain {
     }
 }
 
-fn library_sources_digest(root: &Path) -> String {
+/// Remembered in `cache` for as long as no file changes: a toolchain has hundreds of megabytes.
+fn library_sources_digest(root: &Path, cache: &Path) -> String {
     fn collect(dir: &Path, paths: &mut Vec<PathBuf>) {
         if let Ok(entries) = std::fs::read_dir(dir) {
             for entry in entries.flatten() {
@@ -449,16 +447,20 @@ fn library_sources_digest(root: &Path) -> String {
     let mut paths = Vec::new();
     collect(root, &mut paths);
     paths.sort();
+    let key = library_stamp(root, &paths);
+    if let Some(digest) = key.as_ref().and_then(|key| remembered_digest(cache, key)) {
+        return digest;
+    }
     let mut hash = blake3::Hasher::new();
-    for path in paths {
+    for path in &paths {
         hash.update(
             path.strip_prefix(root)
-                .unwrap_or(&path)
+                .unwrap_or(path)
                 .as_os_str()
                 .as_encoded_bytes(),
         );
         hash.update(b"\0");
-        match std::fs::read(&path) {
+        match std::fs::read(path) {
             Ok(bytes) => {
                 hash.update(&(bytes.len() as u64).to_le_bytes());
                 hash.update(&bytes);
@@ -468,7 +470,51 @@ fn library_sources_digest(root: &Path) -> String {
             }
         }
     }
-    hash.finalize().to_hex().to_string()
+    let digest = hash.finalize().to_hex().to_string();
+    if let Some(key) = key
+        && library_stamp(root, &paths).as_ref() == Some(&key)
+    {
+        remember_digest(cache, key, &digest);
+    }
+    digest
+}
+
+/// Changes when one of the files does. `None` if the system can't tell.
+fn library_stamp(root: &Path, paths: &[PathBuf]) -> Option<String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let mut hash = blake3::Hasher::new();
+        for path in paths {
+            let file = std::fs::metadata(path).ok()?;
+            if file.ctime_nsec() == 0 {
+                return None;
+            }
+            hash.update(path.as_os_str().as_encoded_bytes());
+            hash.update(b"\0");
+            for value in [file.dev(), file.ino(), file.len()] {
+                hash.update(&value.to_le_bytes());
+            }
+            for value in [
+                file.mtime(),
+                file.mtime_nsec(),
+                file.ctime(),
+                file.ctime_nsec(),
+            ] {
+                hash.update(&value.to_le_bytes());
+            }
+        }
+        Some(format!(
+            "library-v1|{}|{}",
+            root.display(),
+            hash.finalize().to_hex()
+        ))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (root, paths);
+        None
+    }
 }
 
 pub fn parse_rust_version(s: &str) -> Option<semver::Version> {
@@ -625,18 +671,8 @@ fn compiler_digest(program: &Path, cache: &Path) -> std::io::Result<String> {
         let _ = metadata;
         None
     };
-    let load = || -> HashMap<String, String> {
-        std::fs::read(cache)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default()
-    };
-    if let Some(key) = &key
-        && let Some(digest) = load().get(key)
-        && digest.len() == 64
-        && digest.bytes().all(|b| b.is_ascii_hexdigit())
-    {
-        return Ok(digest.clone());
+    if let Some(digest) = key.as_ref().and_then(|key| remembered_digest(cache, key)) {
+        return Ok(digest);
     }
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)?;
@@ -655,22 +691,41 @@ fn compiler_digest(program: &Path, cache: &Path) -> std::io::Result<String> {
         #[cfg(not(unix))]
         let stable = false;
         if stable {
-            let _guard = PROBE_LOCK.lock().unwrap();
-            let mut entries = load();
-            entries.insert(key, digest.clone());
-            while entries.len() > 64 {
-                let key = entries.keys().next().unwrap().clone();
-                entries.remove(&key);
-            }
-            if let Some(dir) = cache.parent()
-                && let Ok(text) = serde_json::to_vec(&entries)
-            {
-                let _ = std::fs::create_dir_all(dir);
-                let _ = crate::fsutil::write_atomic(cache, &text);
-            }
+            remember_digest(cache, key, &digest);
         }
     }
     Ok(digest)
+}
+
+fn load_digests(cache: &Path) -> HashMap<String, String> {
+    std::fs::read(cache)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+fn remembered_digest(cache: &Path, key: &str) -> Option<String> {
+    load_digests(cache)
+        .remove(key)
+        .filter(|digest| digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+fn remember_digest(cache: &Path, key: String, digest: &str) {
+    let _guard = PROBE_LOCK.lock().unwrap();
+    let mut entries = load_digests(cache);
+    entries.insert(key.clone(), digest.to_owned());
+    while entries.len() > 64 {
+        let Some(other) = entries.keys().find(|other| **other != key).cloned() else {
+            break;
+        };
+        entries.remove(&other);
+    }
+    if let Some(dir) = cache.parent()
+        && let Ok(text) = serde_json::to_vec(&entries)
+    {
+        let _ = std::fs::create_dir_all(dir);
+        let _ = crate::fsutil::write_atomic(cache, &text);
+    }
 }
 
 /// Cached by path, size and mtime: starting a C compiler costs more than a no-op build.
@@ -1159,21 +1214,25 @@ mod tests {
     #[test]
     fn bundled_library_edits_and_removals_change_the_identity() {
         let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("digests.json");
         let source = dir.path().join("std.rs");
         std::fs::write(&source, "pub fn value()->u32 {42}").unwrap();
-        let before = library_sources_digest(dir.path());
+        let before = library_sources_digest(dir.path(), &cache);
         std::fs::write(&source, "pub fn value()->u32 {43}").unwrap();
-        let after = library_sources_digest(dir.path());
+        let after = library_sources_digest(dir.path(), &cache);
         assert_ne!(before, after);
         std::fs::write(dir.path().join("notes.txt"), "ignored").unwrap();
-        assert_eq!(after, library_sources_digest(dir.path()));
+        assert_eq!(after, library_sources_digest(dir.path(), &cache));
         std::fs::remove_file(source).unwrap();
-        assert_ne!(after, library_sources_digest(dir.path()));
+        assert_ne!(after, library_sources_digest(dir.path(), &cache));
         let interface = dir.path().join("libstd.rmeta");
         std::fs::write(&interface, "URC_META\ncfg=first\n").unwrap();
-        let before = library_sources_digest(dir.path());
+        let before = library_sources_digest(dir.path(), &cache);
         std::fs::write(&interface, "URC_META\ncfg=other\n").unwrap();
-        assert_ne!(before, library_sources_digest(dir.path()));
+        let other = library_sources_digest(dir.path(), &cache);
+        assert_ne!(before, other);
+        assert!(std::fs::read_to_string(&cache).unwrap().contains(&other));
+        assert_eq!(other, library_sources_digest(dir.path(), &cache));
     }
 
     #[test]

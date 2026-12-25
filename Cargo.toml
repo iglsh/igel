@@ -118,6 +118,8 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.hyprlift]
 opt-level = 3
+[profile.dev.package.hyprlnk]
+opt-level = 3
 [profile.dev.package.bincode]
 opt-level = 3
 

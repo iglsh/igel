@@ -37,22 +37,31 @@ use clap::Parser;
 
 /// Mostly small allocations on many threads, where glibc's allocator was ~40% of a resolution.
 #[global_allocator]
-static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+static GLOBAL: urc::Allocator<mimalloc::MiMalloc> = urc::Allocator(mimalloc::MiMalloc);
 use std::ffi::OsString;
 
 use args::{Cli, Commands};
 use graph::Mode;
+
+/// This process is the urc compiler.
+fn run_urc(args: impl IntoIterator<Item = OsString>) -> ! {
+    urc::enable_images();
+    // hyprlnk's Mach-O side works inside another program; its ELF side may fork.
+    #[cfg(target_os = "macos")]
+    urc::embed_linker(|args| hyprlnk::main_with_args(args));
+    std::process::exit(urc::main_with_args(args))
+}
 
 fn main() {
     let sandbox = std::env::args_os().nth(1).as_deref()
         == Some(std::ffi::OsStr::new(igel_common::sandbox::HELPER_ARG));
     // `build.compiler = "urc"`: this process is running the urc compiler.
     if !sandbox && std::env::var_os(igel_common::toolchain::EMBEDDED_URC_ENV).is_some() {
-        std::process::exit(urc::main_with_args(std::env::args_os()));
+        run_urc(std::env::args_os());
     }
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("__urc")) {
         let args = std::iter::once(OsString::from("urc")).chain(std::env::args_os().skip(2));
-        std::process::exit(urc::main_with_args(args));
+        run_urc(args);
     }
     // `build.linker = "hyprlnk"`: this process is rustc running "the linker" — unless it is the
     // sandbox that rustc runs in, which passes the variable on to it.

@@ -2286,6 +2286,7 @@ name = "urc-span"
 version = "0.1.1"
 dependencies = [
  "hashbrown",
+ "libc",
  "rustc-hash",
 ]
 
