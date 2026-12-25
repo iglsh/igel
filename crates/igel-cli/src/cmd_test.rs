@@ -140,7 +140,8 @@ pub fn run_with(args: TestArgs, mode: Mode, instrument: Option<&Instrument>) -> 
             offline: sess.offline,
             locked: sess.locked,
             ignore_rust_version: sess.ignore_rust_version,
-            doctests: want_doctests,
+            // rustdoc needs copies of the dependencies that rustc compiled.
+            doctests: want_doctests && !(args.no_run && igel_common::toolchain::global().urc),
         },
     )?;
     if let Some(i) = instrument {

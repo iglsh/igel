@@ -455,11 +455,20 @@ pub struct CompilationUnit {
 }
 
 impl CompilationUnit {
-    /// Host tools and rustdoc dependency copies use rustc even in a urc build.
+    /// Whether it's a build script, a procedural macro, or a dependency of those, to be run by
+    /// this build.
+    pub fn is_host_tool(&self) -> bool {
+        (self.crate_type == CrateType::ProcMacro || self.ext.for_host) && !self.check_only
+    }
+
+    /// rustdoc's copies of dependencies use rustc even in a urc build, and host tools if urc
+    /// can't compile those of the toolchain.
     pub fn uses_urc(&self, selected: bool) -> bool {
         selected
-            && self.ext.compiler_backend.as_deref() != Some("rustc")
-            && !((self.crate_type == CrateType::ProcMacro || self.ext.for_host) && !self.check_only)
+            && match self.ext.compiler_backend.as_deref() {
+                Some(backend) => backend != "rustc",
+                None => !self.is_host_tool(),
+            }
     }
 
     pub fn rustc_crate_name(&self) -> String {

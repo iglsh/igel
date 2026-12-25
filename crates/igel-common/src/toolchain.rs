@@ -388,6 +388,37 @@ impl Toolchain {
         *COMPLETE.get_or_init(|| self.supports_urc_capability("complete-dep-info-v1"))
     }
 
+    /// Whether urc also compiles build scripts, procedural macros and what they depend on. Else
+    /// rustc does: with older toolchains, or if `IGEL_URC_HOST` is `rustc`.
+    pub fn urc_host(&self) -> bool {
+        static HOST: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *HOST.get_or_init(|| {
+            if !self.urc
+                || self.wrapper.is_some()
+                || self.workspace_wrapper.is_some()
+                || std::env::var("IGEL_URC_HOST").is_ok_and(|choice| choice == "rustc")
+            {
+                return false;
+            }
+            let compiler = crate::hash::blake3_bytes(self.identity.as_bytes());
+            let probes = ProbeCache::open(&probe_cache_path());
+            const PROBE: &str = "urc-capabilities";
+            let known = probes.cfg(&compiler, PROBE).or_else(|| {
+                let output = self
+                    .rustc_command(false)
+                    .args(["--print", PROBE])
+                    .output()
+                    .ok()?;
+                let text = String::from_utf8_lossy(&output.stdout).into_owned();
+                if output.status.success() && !text.is_empty() {
+                    probes.remember_cfg(&compiler, PROBE, &text);
+                }
+                Some(text)
+            });
+            known.is_some_and(|text| text.lines().any(|line| line == "proc-macro-v1"))
+        })
+    }
+
     fn supports_urc_capability(&self, capability: &str) -> bool {
         if !self.urc || self.wrapper.is_some() || self.workspace_wrapper.is_some() {
             return false;

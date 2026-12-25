@@ -1603,9 +1603,7 @@ impl BuildExecutor {
         let unit = &node.unit;
         // Older external compilers report only the root file. Keep their
         // conservative package keys; complete read sets are a capability.
-        if toolchain::global().urc
-            && !unit.ext.for_host
-            && unit.crate_type != CrateType::ProcMacro
+        if unit.uses_urc(toolchain::global().urc)
             && !toolchain::global().supports_urc_dep_info()
         {
             return None;
@@ -2195,8 +2193,15 @@ impl UnitJob {
         }
     }
 
-    fn host_compiler_command(&self, member: bool) -> std::process::Command {
-        let cmd = if self.toolchain.urc {
+    /// Compiles the unit's build script with what compiled its dependencies.
+    fn script_compiler_command(&self) -> std::process::Command {
+        let rustc = self.unit.ext.compiler_backend.as_deref() == Some("rustc");
+        self.command_of(!rustc && self.toolchain.urc_host())
+    }
+
+    fn command_of(&self, urc: bool) -> std::process::Command {
+        let member = self.unit.ext.member;
+        let cmd = if self.toolchain.urc && !urc {
             self.toolchain.host_rustc_command(member)
         } else {
             self.toolchain.rustc_command(member)
@@ -2540,7 +2545,7 @@ impl UnitJob {
                 }
                 None => {
                     let compiled = BuildScriptRunner::compile_reporting(
-                        self.host_compiler_command(unit.ext.member),
+                        self.script_compiler_command(),
                         &build_rs,
                         &script_bin_dir,
                         &deps_dir,
@@ -2746,7 +2751,6 @@ impl UnitJob {
                 cmd_builder = cmd_builder.env("URC_SCRIPT_ENV", &names.join(","));
             }
             if !unit.is_build_script
-                && !unit.ext.for_host
                 && unit.crate_type != CrateType::ProcMacro
             {
                 cmd_builder = cmd_builder.env("URC_PIPELINED_INTERFACE", "1");
@@ -2763,14 +2767,7 @@ impl UnitJob {
         if self.link_late {
             cmd_builder = cmd_builder.extra_flags(vec!["--runified=no-link".into()]);
         }
-        let compiler_base = if unit.crate_type == CrateType::ProcMacro
-            || unit.ext.for_host
-            || unit.ext.compiler_backend.as_deref() == Some("rustc")
-        {
-            self.host_compiler_command(unit.ext.member)
-        } else {
-            self.compiler_command(unit.ext.member)
-        };
+        let compiler_base = self.command_of(unit.uses_urc(self.toolchain.urc));
         let mut cmd = cmd_builder.build_with_command(compiler_base);
         if self.batch.is_some() {
             cmd.arg("--urc-interface-only");

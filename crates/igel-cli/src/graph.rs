@@ -2643,18 +2643,18 @@ pub fn plan(ws: &Workspace, req: &Request) -> Result<Plan> {
     }
     {
         let urc = toolchain::global().urc;
+        let hosts_urc = |unit: &CompilationUnit| {
+            !unit.is_host_tool() || toolchain::global().urc_host()
+        };
         let ids: Vec<_> = graph.nodes().iter().map(|node| node.id).collect();
         for id in ids {
             let unit = &mut graph.node_mut(id).unit;
-            let host_rustc =
-                (unit.crate_type == CrateType::ProcMacro || unit.ext.for_host) && !unit.check_only;
-            unit.ext.compiler_backend =
-                Some(if urc && !host_rustc { "urc" } else { "rustc" }.into());
+            let backend = if urc && hosts_urc(unit) { "urc" } else { "rustc" };
+            unit.ext.compiler_backend = Some(backend.into());
         }
     }
     // rustdoc uses rustc internally and cannot consume urc's source-backed
-    // metadata. Keep its target dependency closure separate; host tools can be
-    // shared. Native test executables continue to use the selected compiler.
+    // metadata or macros. Keep its dependency closure separate. Native test executables continue to use the selected compiler.
     if toolchain::global().urc {
         let mut copies = HashMap::new();
         for doc in &mut doc_tests {
