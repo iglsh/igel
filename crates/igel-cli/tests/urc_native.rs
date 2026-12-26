@@ -1110,6 +1110,50 @@ pub fn value()->u32 { env!("HARNESS_BUILD_VALUE").parse().unwrap() }
 }
 
 #[test]
+fn urc_test_targets_that_do_not_compile_leave_the_others() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for directory in ["src", "tests"] {
+        std::fs::create_dir_all(root.join(directory)).unwrap();
+    }
+    let write = |path: &str, text: &str| std::fs::write(root.join(path), text).unwrap();
+    write(
+        "Cargo.toml",
+        "[package]\nname=\"partly\"\nversion=\"0.0.0\"\nedition=\"2021\"\n[workspace]\n",
+    );
+    write(
+        "src/lib.rs",
+        "pub fn value()->u32{42}\n#[test] fn inside(){assert_eq!(value(),42);}\n",
+    );
+    write(
+        "tests/good.rs",
+        "#[test] fn outside(){assert_eq!(partly::value(),42);}\n",
+    );
+    for (broken, code) in [
+        ("mod missing;\n", "E0583"),
+        ("#[test] fn t(){let _:u8=\"\";}\n", "E0308"),
+    ] {
+        write("tests/broken.rs", broken);
+        let output = Command::new(env!("CARGO_BIN_EXE_igl"))
+            .current_dir(root)
+            .env("IGEL_HOME", root.join("home"))
+            .args(["test", "--compiler", "urc", "--offline", "--cached=false"])
+            .args(["--no-doc", "--no-fail-fast", "--", "--nocapture"])
+            .output()
+            .unwrap();
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(!output.status.success(), "{text}");
+        assert!(text.contains("test inside ... ok"), "{text}");
+        assert!(text.contains("test outside ... ok"), "{text}");
+        assert_eq!(text.matches(&format!("error[{code}]")).count(), 1, "{text}");
+    }
+}
+
+#[test]
 fn boxed_once_callbacks_build_run_and_cache_across_crates() {
     for batch in ["1", "0"] {
         let dir = tempfile::tempdir().unwrap();

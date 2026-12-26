@@ -35,6 +35,8 @@ pub struct Session {
     pub run_env: Vec<(String, String)>,
     pub sandbox: Option<igel_scheduler::executor::SandboxPolicy>,
     pub extra_costs: std::collections::HashMap<igel_graph::NodeId, f64>,
+    /// Build what can be built even if something else fails.
+    pub keep_going: bool,
 }
 
 impl Session {
@@ -147,6 +149,7 @@ impl Session {
             run_env: Vec::new(),
             sandbox,
             extra_costs: Default::default(),
+            keep_going: false,
         })
     }
 
@@ -203,6 +206,7 @@ impl Session {
         if let Some(policy) = &self.sandbox {
             executor = executor.with_sandbox(policy.clone());
         }
+        executor = executor.with_keep_going(self.keep_going);
         if !self.extra_costs.is_empty() {
             executor = executor.with_extra_costs(self.extra_costs.clone());
         }

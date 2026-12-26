@@ -222,6 +222,7 @@ pub fn run_with(args: TestArgs, mode: Mode, instrument: Option<&Instrument>) -> 
 
     let libtest_args = libtest_args(&args, bench);
     let fail_fast = !args.no_fail_fast;
+    sess.keep_going = args.no_fail_fast;
     let stop = AtomicBool::new(false);
     let verbose = sess.verbose || !args.test_args.is_empty();
     let start = Instant::now();

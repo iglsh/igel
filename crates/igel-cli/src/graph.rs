@@ -2643,13 +2643,16 @@ pub fn plan(ws: &Workspace, req: &Request) -> Result<Plan> {
     }
     {
         let urc = toolchain::global().urc;
-        let hosts_urc = |unit: &CompilationUnit| {
-            !unit.is_host_tool() || toolchain::global().urc_host()
-        };
+        let hosts_urc =
+            |unit: &CompilationUnit| !unit.is_host_tool() || toolchain::global().urc_host();
         let ids: Vec<_> = graph.nodes().iter().map(|node| node.id).collect();
         for id in ids {
             let unit = &mut graph.node_mut(id).unit;
-            let backend = if urc && hosts_urc(unit) { "urc" } else { "rustc" };
+            let backend = if urc && hosts_urc(unit) {
+                "urc"
+            } else {
+                "rustc"
+            };
             unit.ext.compiler_backend = Some(backend.into());
         }
     }

@@ -300,6 +300,16 @@ pub struct BuildExecutor {
     memory: fn() -> Option<igel_common::sysinfo::Memory>,
     sandbox: Option<std::sync::Arc<SandboxPolicy>>,
     extra_costs: HashMap<NodeId, f64>,
+    keep_going: bool,
+}
+
+/// What came of building a graph.
+enum Attempt {
+    Done(BuildResult),
+    /// Crates that were to be compiled together weren't, and something else may have failed too.
+    Separately {
+        reported: HashSet<NodeId>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -334,7 +344,14 @@ impl BuildExecutor {
             cpus: std::thread::available_parallelism().map_or(1, |n| n.get()),
             memory: igel_common::sysinfo::memory,
             extra_costs: HashMap::new(),
+            keep_going: false,
         }
+    }
+
+    /// Build all that can be built, even if something else fails.
+    pub fn with_keep_going(mut self, keep_going: bool) -> Self {
+        self.keep_going = keep_going;
+        self
     }
 
     pub fn with_extra_costs(mut self, costs: HashMap<NodeId, f64>) -> Self {
@@ -402,7 +419,14 @@ impl BuildExecutor {
     }
 
     pub fn execute(&self, graph: &BuildGraph) -> IgelResult<BuildResult> {
-        let result = self.execute_graph(graph);
+        let result = match self.execute_graph(graph, true, HashSet::new()) {
+            Ok(Attempt::Separately { reported }) => self.execute_graph(graph, false, reported),
+            result => result,
+        };
+        let result = result.map(|attempt| match attempt {
+            Attempt::Done(result) => result,
+            Attempt::Separately { .. } => unreachable!("nothing was compiled together"),
+        });
         if result.is_err() {
             let _ = self.event_tx.send(PipelineEvent::AllComplete {
                 total_duration: Duration::ZERO,
@@ -414,7 +438,14 @@ impl BuildExecutor {
         result
     }
 
-    fn execute_graph(&self, graph: &BuildGraph) -> IgelResult<BuildResult> {
+    /// Compiles crates `together` where the compiler can. What `reported` its failure before
+    /// doesn't again.
+    fn execute_graph(
+        &self,
+        graph: &BuildGraph,
+        together: bool,
+        reported: HashSet<NodeId>,
+    ) -> IgelResult<Attempt> {
         let start_time = Instant::now();
         let profile_dir_name = self.profile.output_dir_name();
         self.config
@@ -433,7 +464,8 @@ impl BuildExecutor {
                 toolchain::global().supports_urc_native_batch()
             );
         }
-        let batch = (!std::env::var("IGEL_URC_BATCH").is_ok_and(|value| value == "0")
+        let batch = (together
+            && !std::env::var("IGEL_URC_BATCH").is_ok_and(|value| value == "0")
             && self.sandbox.is_none()
             && if native_batch {
                 toolchain::global().supports_urc_native_batch()
@@ -903,6 +935,7 @@ impl BuildExecutor {
                         worker_tx.clone(),
                     );
                     job.script_only = script_only;
+                    job.reported = reported.contains(&node_id);
                     if !script_only && crate::urc_batch::eligible(&job.unit) {
                         job.batch = batch.clone();
                     }
@@ -1240,6 +1273,11 @@ impl BuildExecutor {
                         Ok(outputs) => outputs,
                         Err(error) => {
                             batch.discard();
+                            // One of them kept the others from being built.
+                            if self.keep_going && batch.native {
+                                let reported = HashSet::new();
+                                return Ok(Attempt::Separately { reported });
+                            }
                             return Err(error);
                         }
                     };
@@ -1353,6 +1391,11 @@ impl BuildExecutor {
                         },
                     );
                 } else {
+                    if self.keep_going && batch.native {
+                        batch.discard();
+                        let reported = failed.into_iter().collect();
+                        return Ok(Attempt::Separately { reported });
+                    }
                     unvalidated = pending;
                     compiled = compiled.saturating_sub(unvalidated.len());
                     batch.discard();
@@ -1401,7 +1444,7 @@ impl BuildExecutor {
             failed: failed.len(),
         });
 
-        Ok(BuildResult {
+        Ok(Attempt::Done(BuildResult {
             success,
             compiled,
             cached,
@@ -1412,7 +1455,7 @@ impl BuildExecutor {
             build_script_outputs,
             schedule,
             memory_held,
-        })
+        }))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1603,9 +1646,7 @@ impl BuildExecutor {
         let unit = &node.unit;
         // Older external compilers report only the root file. Keep their
         // conservative package keys; complete read sets are a capability.
-        if unit.uses_urc(toolchain::global().urc)
-            && !toolchain::global().supports_urc_dep_info()
-        {
+        if unit.uses_urc(toolchain::global().urc) && !toolchain::global().supports_urc_dep_info() {
             return None;
         }
         if unit.crate_id.source != CrateSource::Local {
@@ -2069,6 +2110,7 @@ impl BuildExecutor {
             compiled_against: None,
             publish: false,
             batch: None,
+            reported: false,
         }
     }
 }
@@ -2141,6 +2183,8 @@ fn run_urc_workspace_check(
 
 struct UnitJob {
     batch: Option<std::sync::Arc<crate::urc_batch::State>>,
+    /// Its failure is known already.
+    reported: bool,
     node_id: NodeId,
     unit: CompilationUnit,
     extern_deps: Vec<(String, PathBuf)>,
@@ -2217,11 +2261,13 @@ impl UnitJob {
     }
 
     fn fail_with(&self, error: String, event_error: String, diagnostics: Vec<String>) {
-        let _ = self.event_tx.send(PipelineEvent::BuildFailed {
-            node_id: self.node_id,
-            error: event_error,
-            diagnostics,
-        });
+        if !self.reported {
+            let _ = self.event_tx.send(PipelineEvent::BuildFailed {
+                node_id: self.node_id,
+                error: event_error,
+                diagnostics,
+            });
+        }
         let _ = self.worker_tx.send(WorkerMsg::Failed {
             node_id: self.node_id,
             error,
@@ -2750,9 +2796,7 @@ impl UnitJob {
                 let names: Vec<&str> = output.env_vars.iter().map(|(k, _)| k.as_str()).collect();
                 cmd_builder = cmd_builder.env("URC_SCRIPT_ENV", &names.join(","));
             }
-            if !unit.is_build_script
-                && unit.crate_type != CrateType::ProcMacro
-            {
+            if !unit.is_build_script && unit.crate_type != CrateType::ProcMacro {
                 cmd_builder = cmd_builder.env("URC_PIPELINED_INTERFACE", "1");
             }
         } else if !self.toolchain.urc
