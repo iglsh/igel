@@ -790,11 +790,12 @@ impl BuildExecutor {
             .collect();
 
         while completed.len() + failed.len() < total_nodes {
-            if !failed.is_empty() && in_flight.is_empty() {
+            let stopped = !failed.is_empty() && !self.keep_going;
+            if stopped && in_flight.is_empty() {
                 break; // Nothing more can start once something failed.
             }
 
-            if failed.is_empty() {
+            if !stopped {
                 // Every rlib an executable links exists: it links now (it needs a job slot again).
                 let linkable: Vec<NodeId> = awaiting_link
                     .keys()
@@ -1009,7 +1010,8 @@ impl BuildExecutor {
             }
 
             if in_flight.is_empty() && lock_waiting.is_empty() {
-                if completed.len() + failed.len() < total_nodes {
+                // What needs something that failed stays.
+                if failed.is_empty() && completed.len() < total_nodes {
                     error!(
                         "Build stalled: no tasks in flight and remaining tasks cannot be scheduled."
                     );
