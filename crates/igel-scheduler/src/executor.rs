@@ -4203,6 +4203,10 @@ fn identity_with(
     };
     const UNIT: &str = "unit (features, crate type, edition, target)";
     hb.update(UNIT, unit.metadata_hash().as_bytes());
+    if unit.crate_id.source == CrateSource::Local {
+        // Artifacts from before it was noted that they read where the package is aren't found.
+        hb.update(UNIT, b"\0records-directory=1");
+    }
     let eff = codegen_profile(unit, profile);
     hb.update("profile", eff.codegen_fingerprint().as_bytes());
     if eff.split_debuginfo.is_none()
