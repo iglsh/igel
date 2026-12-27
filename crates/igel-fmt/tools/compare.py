@@ -24,6 +24,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
+# Files handled at once, whose texts are in memory together.
+CHUNK = 2000
 EDITION_HEADER = re.compile(rb"^//@ *(?:\[\w+\])? *edition *: *(\d{4})", re.M)
 
 
@@ -121,6 +123,35 @@ def reference(source, edition, rustfmt, work):
 
 
 def compare(name, files, rustfmt, args, listed):
+    """Reports on a corpus; true if there is a difference."""
+    result = Result()
+    for start in range(0, len(files), CHUNK):
+        compare_chunk(files[start : start + CHUNK], rustfmt, args, listed, result)
+    counts = result.counts
+    total = counts.pop("files", 0)
+    same = counts.pop("identical", 0)
+    print(f"{name}: {same} of {total} files identical ({100 * same / max(total, 1):.2f} %)")
+    for what, count in counts.most_common():
+        print(f"    {what}: {count}")
+    for kind, count in result.kinds.most_common(25):
+        print(f"    {count:6} files  {kind}")
+    rng = random.Random(args.seed)
+    for texts in (result.refusals, result.shown):
+        for text in rng.sample(texts, min(args.show, len(texts))):
+            print(text)
+    sys.stdout.flush()
+    return same != total
+
+
+class Result:
+    def __init__(self):
+        self.counts = collections.Counter()
+        self.kinds = collections.Counter()
+        self.shown = []
+        self.refusals = []
+
+
+def compare_chunk(files, rustfmt, args, listed, result):
     jobs = []
     out_dir = args.work / "igel-fmt"
     out_dir.mkdir(exist_ok=True)
@@ -137,10 +168,7 @@ def compare(name, files, rustfmt, args, listed):
     lines = "".join(f"{edition}\t{file}\t{out}\n" for file, edition, _, out in jobs)
     subprocess.run(["nice", args.batch, str(args.jobs)], input=lines.encode(), check=True)
 
-    counts = collections.Counter()
-    kinds = collections.Counter()
-    shown = []
-    refusals = []
+    counts = result.counts
     for (file, edition, source, out), want in zip(jobs, expected):
         got = out.read_bytes() if out.exists() else None
         error = out.with_suffix(".err")
@@ -148,7 +176,7 @@ def compare(name, files, rustfmt, args, listed):
         if want is None:
             counts["refused by rustfmt" + (", formatted here" if got is not None else "")] += 1
             if got is not None:
-                refusals.append(f"{edition} {file}: formatted, rustfmt refuses")
+                result.refusals.append(f"{edition} {file}: formatted, rustfmt refuses")
             continue
         counts["files"] += 1
         if got == want:
@@ -156,31 +184,17 @@ def compare(name, files, rustfmt, args, listed):
             continue
         if listed:
             listed.write(f"{edition}\t{file}\n")
+            listed.flush()
         if got is None:
             counts["refused only here"] += 1
-            refusals.append(f"{edition} {file}: {note}")
+            result.refusals.append(f"{edition} {file}: {note}")
             continue
         hunks = differences(want.decode(errors="replace"), got.decode(errors="replace"))
         for kind in {k for k, _ in hunks}:
-            kinds[kind] += 1
+            result.kinds[kind] += 1
         for kind, hunk in hunks[:2]:
             if args.kind in (None, kind):
-                shown.append(f"--- {kind}: {file}\n{hunk}")
-    total = counts.pop("files", 0)
-    same = counts.pop("identical", 0)
-    print(f"{name}: {same} of {total} files identical ({100 * same / max(total, 1):.2f} %)")
-    for what, count in counts.most_common():
-        print(f"    {what}: {count}")
-    for kind, count in kinds.most_common(25):
-        print(f"    {count:6} files  {kind}")
-    if args.show:
-        rng = random.Random(args.seed)
-        for text in rng.sample(refusals, min(args.show, len(refusals))):
-            print(text)
-        for text in rng.sample(shown, min(args.show, len(shown))):
-            print(text)
-    sys.stdout.flush()
-    return same != total
+                result.shown.append(f"--- {kind}: {file}\n{hunk}")
 
 
 def differences(want, got):

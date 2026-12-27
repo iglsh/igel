@@ -31,6 +31,7 @@ mod string;
 pub mod syntax;
 mod types;
 mod utils;
+mod verify;
 mod vertical;
 mod visitor;
 

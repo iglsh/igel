@@ -1,0 +1,644 @@
+//! Checks that formatting has not changed the code.
+//!
+//! The tokens of input and output have to be the same in the same order, apart from what the
+//! layout changes on purpose: separators at the end of lists, braces around the bodies of closures
+//! and match arms, doubled parentheses and the like. Imports and other items that are sorted, and
+//! comments, which can move, are compared without their order.
+
+use std::borrow::Cow;
+use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::rc::Rc;
+
+use crate::config::{Config, FloatLiteralTrailingZero, HexLiteralCase};
+use crate::syntax::ast::AttrStyle;
+use crate::syntax::lexer::lex;
+use crate::syntax::span::Span;
+use crate::syntax::stream::TokenBuf;
+use crate::syntax::symbol::Edition;
+use crate::syntax::token::TokenKind;
+
+#[derive(Debug, PartialEq)]
+pub(crate) enum Change {
+    /// The code differs from this position of the input on.
+    Code(usize),
+    Comments,
+    /// The output is no Rust at all.
+    Unreadable,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum Word<'a> {
+    /// One character, also of longer operators: `> >` may become `>>`.
+    Punct(u8),
+    /// Identifier, literal or lifetime.
+    Text(Cow<'a, str>),
+    /// A doc comment for what follows.
+    Doc(u64),
+}
+
+use Word::{Punct, Text};
+
+/// The code of a file, prepared for the comparison.
+struct Code<'a> {
+    words: Vec<Word<'a>>,
+    /// Where a word is in the source.
+    at: Vec<u32>,
+    /// The word closing the delimiter this one opens.
+    closing: Vec<usize>,
+    /// Items that are sorted, each as one text.
+    sorted: Vec<String>,
+    comments: Vec<u64>,
+}
+
+pub(crate) fn verify(before: &Rc<str>, after: &str, config: &Config) -> Result<(), Change> {
+    let edition = config.edition();
+    let a = lex(before.clone(), edition).map_err(|_| Change::Unreadable)?;
+    let b = lex(after.into(), edition).map_err(|_| Change::Unreadable)?;
+    let a = Code::new(&a);
+    let b = Code::new(&b);
+    if config.reorder_impl_items() {
+        return same_words_in_any_order(&a, &b);
+    }
+    Comparison {
+        a: &a,
+        b: &b,
+        config,
+        in_a: HashMap::new(),
+        in_b: HashMap::new(),
+    }
+    .run()?;
+    if a.sorted != b.sorted {
+        return Err(Change::Code(first_import(&a, &b)));
+    }
+    let rewrites_comments = config.wrap_comments()
+        || config.normalize_comments()
+        || config.normalize_doc_attributes()
+        || config.format_code_in_doc_comments();
+    if a.comments != b.comments && !rewrites_comments {
+        return Err(Change::Comments);
+    }
+    Ok(())
+}
+
+/// A rough position for a difference in what is sorted.
+fn first_import(a: &Code<'_>, b: &Code<'_>) -> usize {
+    let missing = a.sorted.iter().find(|item| !b.sorted.contains(item));
+    let name = missing.and_then(|item| item.rsplit([':', ' ']).next());
+    let index = a.words.iter().position(|w| match (w, name) {
+        (Text(text), Some(name)) => text == name,
+        _ => false,
+    });
+    index.map_or(0, |i| a.at[i] as usize)
+}
+
+/// Weaker, for options that move code: every word is still there.
+fn same_words_in_any_order(a: &Code<'_>, b: &Code<'_>) -> Result<(), Change> {
+    let count = |code: &Code<'_>| {
+        let mut words: Vec<_> = code
+            .words
+            .iter()
+            .filter(|w| !matches!(w, Punct(_)))
+            .map(hash)
+            .collect();
+        words.sort_unstable();
+        words
+    };
+    if count(a) == count(b) {
+        Ok(())
+    } else {
+        Err(Change::Code(0))
+    }
+}
+
+fn hash(value: impl Hash) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    value.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// The content of a comment without what depends on its layout.
+fn comment_content(text: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    for c in text.chars() {
+        if !c.is_whitespace() && c != '*' && c != '/' {
+            c.hash(&mut hasher);
+        }
+    }
+    hasher.finish()
+}
+
+impl<'a> Code<'a> {
+    fn new(tokens: &'a TokenBuf) -> Code<'a> {
+        let mut code = Code {
+            words: Vec::with_capacity(tokens.tokens.len() * 5 / 4),
+            at: Vec::with_capacity(tokens.tokens.len() * 5 / 4),
+            closing: Vec::new(),
+            sorted: Vec::new(),
+            comments: Vec::new(),
+        };
+        let mut end = 0;
+        for token in &tokens.tokens {
+            let lo = token.span.lo().to_usize().max(end);
+            code.add_comments(&tokens.src[end..lo]);
+            end = token.span.hi().to_usize().max(end);
+            code.add_token(token.kind, tokens.text(token.span), token.span);
+        }
+        code.add_comments(&tokens.src[end..]);
+        code.comments.sort_unstable();
+
+        code.find_closing();
+        code.take_sorted_items(tokens.edition);
+        code.sorted.sort_unstable();
+        code.sorted.dedup();
+        code.find_closing();
+        code
+    }
+
+    fn add_token(&mut self, kind: TokenKind, text: &'a str, span: Span) {
+        let word = match kind {
+            TokenKind::Eof => return,
+            TokenKind::DocComment(_, AttrStyle::Outer) => Word::Doc(comment_content(text)),
+            TokenKind::DocComment(_, AttrStyle::Inner) => {
+                Text(format!("doc {}", comment_content(text)).into())
+            }
+            TokenKind::Ident(..) | TokenKind::Lifetime(..) | TokenKind::Literal(_) => {
+                Text(text.into())
+            }
+            _ => {
+                for (i, byte) in text.bytes().enumerate() {
+                    self.words.push(Punct(byte));
+                    self.at.push(span.lo().0 + i as u32);
+                }
+                return;
+            }
+        };
+        self.words.push(word);
+        self.at.push(span.lo().0);
+    }
+
+    /// The comments between two tokens.
+    fn add_comments(&mut self, mut gap: &str) {
+        while let Some(start) = gap.find('/') {
+            gap = &gap[start..];
+            let len = if gap.starts_with("//") {
+                gap.find('\n').unwrap_or(gap.len())
+            } else {
+                block_comment_len(gap)
+            };
+            self.comments.push(comment_content(&gap[..len]));
+            gap = &gap[len..];
+        }
+    }
+
+    fn find_closing(&mut self) {
+        self.closing = vec![0; self.words.len()];
+        let mut open = Vec::new();
+        for (i, word) in self.words.iter().enumerate() {
+            match word {
+                Punct(b'(' | b'[' | b'{') => open.push(i),
+                Punct(b')' | b']' | b'}') => {
+                    if let Some(start) = open.pop() {
+                        self.closing[start] = i;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Moves imports, `extern crate` and `mod name;` with their attributes to `sorted`, and takes
+    /// `derive`s apart, which can be merged.
+    fn take_sorted_items(&mut self, edition: Edition) {
+        let words = std::mem::take(&mut self.words);
+        let at = std::mem::take(&mut self.at);
+        let mut i = 0;
+        while i < words.len() {
+            if let Some(end) = self.take_derive(&words, &at, i) {
+                i = end;
+                continue;
+            }
+            if let Text(text) = &words[i] {
+                let items = match text.as_ref() {
+                    "use" => use_items(&words, i + 1, edition),
+                    "mod" => mod_item(&words, i + 1),
+                    "extern" => extern_crate_item(&words, i + 1),
+                    _ => None,
+                };
+                if let Some((items, end)) = items
+                    && let Some(start) = self.item_start()
+                {
+                    let prefix = join(&self.words[start..]);
+                    self.words.truncate(start);
+                    self.at.truncate(start);
+                    let kind = &text;
+                    let items = items.into_iter();
+                    self.sorted
+                        .extend(items.map(|item| format!("{prefix} {kind} {item}")));
+                    i = end;
+                    continue;
+                }
+            }
+            self.words.push(words[i].clone());
+            self.at.push(at[i]);
+            i += 1;
+        }
+    }
+
+    /// `#[derive(A, B)]` as the words `A` and `B`.
+    fn take_derive(&mut self, words: &[Word<'a>], at: &[u32], i: usize) -> Option<usize> {
+        let is_derive = words[i] == Punct(b'#')
+            && words.get(i + 1) == Some(&Punct(b'['))
+            && matches!(words.get(i + 2), Some(Text(t)) if t == "derive")
+            && words.get(i + 3) == Some(&Punct(b'('));
+        if !is_derive {
+            return None;
+        }
+        let close = self.closing[i + 3];
+        if words.get(close + 1) != Some(&Punct(b']')) {
+            return None;
+        }
+        for name in words[i + 4..close].split(|w| *w == Punct(b',')) {
+            if !name.is_empty() {
+                self.words.push(Text(format!("derive {}", join(name)).into()));
+                self.at.push(at[i]);
+            }
+        }
+        Some(close + 2)
+    }
+
+    /// Where the attributes and the visibility before the current word start, if an item can
+    /// start there.
+    fn item_start(&self) -> Option<usize> {
+        let words = &self.words;
+        let open_of = |close: usize, open: u8| {
+            let mut depth = 0;
+            (0..=close).rev().find(|&i| {
+                match words[i] {
+                    Punct(b')' | b']' | b'}') => depth += 1,
+                    Punct(b'(' | b'[' | b'{') => depth -= 1,
+                    _ => {}
+                }
+                depth == 0
+            })
+            .filter(|&i| words[i] == Punct(open))
+        };
+        let is_text = |i: usize, text: &str| matches!(&words[i], Text(t) if t == text);
+        let mut start = words.len();
+        if start > 0 && words[start - 1] == Punct(b')') {
+            let open = open_of(start - 1, b'(')?;
+            if open > 0 && is_text(open - 1, "pub") {
+                start = open - 1;
+            }
+        } else if start > 0 && (is_text(start - 1, "pub") || is_text(start - 1, "crate")) {
+            start -= 1;
+        }
+        while start > 0 {
+            match words[start - 1] {
+                Word::Doc(_) => start -= 1,
+                Punct(b']') => {
+                    let open = open_of(start - 1, b'[')?;
+                    if open == 0 || words[open - 1] != Punct(b'#') {
+                        break;
+                    }
+                    start = open - 1;
+                }
+                _ => break,
+            }
+        }
+        let can_start = match start.checked_sub(1).map(|i| &words[i]) {
+            None => true,
+            Some(Punct(b)) => matches!(b, b';' | b'{' | b'}' | b']' | b')' | b'(' | b'['),
+            // Documentation of the file, or a `derive`.
+            Some(Text(text)) => text.contains(' '),
+            Some(Word::Doc(_)) => false,
+        };
+        can_start.then_some(start)
+    }
+}
+
+/// The length of the block comment the text starts with.
+pub(crate) fn block_comment_len(text: &str) -> usize {
+    let bytes = text.as_bytes();
+    let mut depth = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i..].starts_with(b"/*") {
+            depth += 1;
+            i += 2;
+        } else if bytes[i..].starts_with(b"*/") {
+            depth -= 1;
+            i += 2;
+            if depth == 0 {
+                break;
+            }
+        } else {
+            i += 1;
+        }
+    }
+    i.max(1).min(bytes.len())
+}
+
+/// The words as one text, without separators at the end of lists.
+fn join(words: &[Word<'_>]) -> String {
+    let mut text = String::new();
+    for (i, word) in words.iter().enumerate() {
+        match word {
+            Punct(b',') if matches!(words.get(i + 1), Some(Punct(b')' | b']' | b'}'))) => {}
+            Punct(b) => text.push(*b as char),
+            Text(t) if t == "in" => {}
+            Text(t) => {
+                text.push(' ');
+                text.push_str(t);
+            }
+            Word::Doc(content) => text.push_str(&format!(" {content}")),
+        }
+    }
+    text
+}
+
+type Items = (Vec<String>, usize);
+
+/// The names a `use` brings in, and the word after its `;`.
+fn use_items(words: &[Word<'_>], start: usize, edition: Edition) -> Option<Items> {
+    let mut items = Vec::new();
+    let mut end = start;
+    use_tree(words, &mut end, String::new(), edition, &mut items)?;
+    (words.get(end) == Some(&Punct(b';'))).then_some((items, end + 1))
+}
+
+fn use_tree(
+    words: &[Word<'_>],
+    i: &mut usize,
+    mut path: String,
+    edition: Edition,
+    items: &mut Vec<String>,
+) -> Option<()> {
+    loop {
+        match words.get(*i)? {
+            Punct(b':') => {
+                // At the start only later editions distinguish it.
+                if !path.is_empty() || edition >= Edition::Edition2018 {
+                    path.push(':');
+                }
+            }
+            Punct(b'$') => path.push('$'),
+            Punct(b'*') => {
+                *i += 1;
+                items.push(path + "*");
+                return Some(());
+            }
+            Punct(b'{') => {
+                *i += 1;
+                let mut is_empty = true;
+                while words.get(*i)? != &Punct(b'}') {
+                    is_empty = false;
+                    use_tree(words, i, path.clone(), edition, items)?;
+                    if words.get(*i)? == &Punct(b',') {
+                        *i += 1;
+                    } else if words.get(*i)? != &Punct(b'}') {
+                        return None;
+                    }
+                }
+                *i += 1;
+                if is_empty {
+                    items.push(path + "{}");
+                }
+                return Some(());
+            }
+            Text(t) if t == "as" => {
+                let Text(alias) = words.get(*i + 1)? else {
+                    return None;
+                };
+                *i += 2;
+                let is_same = path.rsplit(':').next() == Some(alias);
+                items.push(if is_same { path } else { path + " as " + alias });
+                return Some(());
+            }
+            Text(t) => path.push_str(t),
+            _ => {
+                if path.is_empty() {
+                    return None;
+                }
+                items.push(path);
+                return Some(());
+            }
+        }
+        *i += 1;
+    }
+}
+
+fn mod_item(words: &[Word<'_>], start: usize) -> Option<Items> {
+    match (words.get(start)?, words.get(start + 1)?) {
+        (Text(name), Punct(b';')) => Some((vec![name.to_string()], start + 2)),
+        _ => None,
+    }
+}
+
+fn extern_crate_item(words: &[Word<'_>], start: usize) -> Option<Items> {
+    if !matches!(&words[start..], [Text(t), ..] if t == "crate") {
+        return None;
+    }
+    let len = words[start..].iter().position(|w| *w == Punct(b';'))?;
+    let end = start + len;
+    Some((vec![join(&words[start..end])], end + 1))
+}
+
+/// What a closing delimiter stands for whose opening one was treated specially.
+#[derive(Clone, Copy, PartialEq)]
+enum Closing {
+    Dropped,
+    Becomes(u8),
+}
+
+struct Comparison<'c, 'a> {
+    a: &'c Code<'a>,
+    b: &'c Code<'a>,
+    config: &'c Config,
+    in_a: HashMap<usize, Closing>,
+    in_b: HashMap<usize, Closing>,
+}
+
+impl Comparison<'_, '_> {
+    fn run(mut self) -> Result<(), Change> {
+        let (mut i, mut j) = (0, 0);
+        loop {
+            let (a, b) = (self.a.words.get(i), self.b.words.get(j));
+            match self.in_a.get(&i) {
+                Some(Closing::Dropped) => {
+                    i += 1;
+                    continue;
+                }
+                Some(Closing::Becomes(byte)) if b == Some(&Punct(*byte)) => {
+                    i += 1;
+                    j += 1;
+                    continue;
+                }
+                _ => {}
+            }
+            if self.in_b.contains_key(&j) {
+                j += 1;
+                continue;
+            }
+            match (a, b) {
+                (None, None) => return Ok(()),
+                (Some(a), Some(b)) if self.is_same(a, b) => {
+                    i += 1;
+                    j += 1;
+                }
+                _ => {
+                    if let Some(count) = self.dropped(i, j) {
+                        i += count;
+                    } else if self.is_added(i, j) {
+                        j += 1;
+                    } else {
+                        let at = self.a.at.get(i).or(self.a.at.last());
+                        return Err(Change::Code(at.map_or(0, |at| *at as usize)));
+                    }
+                }
+            }
+        }
+    }
+
+    fn is_same(&self, a: &Word<'_>, b: &Word<'_>) -> bool {
+        if a == b {
+            return true;
+        }
+        let config = self.config;
+        match (a, b) {
+            (Text(a), Text(b)) if a.starts_with(|c: char| c.is_ascii_digit()) => {
+                let zeros = |s: &str| s.replace('_', "").replace(".0", "").replace('.', "");
+                let changes_zeros =
+                    config.float_literal_trailing_zero() != FloatLiteralTrailingZero::Preserve;
+                let changes_case = config.hex_literal_case() != HexLiteralCase::Preserve;
+                (changes_case && a.eq_ignore_ascii_case(b)) || (changes_zeros && zeros(a) == zeros(b))
+            }
+            (Text(a), Text(b)) if config.format_strings() && a.starts_with('"') => {
+                let content = |s: &str| {
+                    let is_content = |c: &char| !c.is_whitespace() && *c != '\\';
+                    s.chars().filter(is_content).collect::<String>()
+                };
+                content(a) == content(b)
+            }
+            _ => false,
+        }
+    }
+
+    /// How many words of the input, from `i` on, are left out of the output on purpose.
+    fn dropped(&mut self, i: usize, j: usize) -> Option<usize> {
+        let words = &self.a.words;
+        let prev = i.checked_sub(1).map(|i| &words[i]);
+        let next = words.get(i + 1);
+        let is_text = |word: Option<&Word<'_>>, text: &str| matches!(word, Some(Text(t)) if t == text);
+        match words.get(i)? {
+            Punct(b',') => {
+                let after_block = j > 0 && self.b.words[j - 1] == Punct(b'}');
+                (ends_list(next) || after_block).then_some(1)
+            }
+            Punct(b';') => {
+                matches!(prev, None | Some(Punct(b';' | b'}' | b'{'))).then_some(1)
+            }
+            Punct(b'|') => starts_pattern(prev).then_some(1),
+            Punct(b'+') => (ends_list(next)).then_some(1),
+            Punct(b'<') if next == Some(&Punct(b'>')) => Some(2),
+            // `Vec::<T>` in a type.
+            Punct(b':')
+                if next == Some(&Punct(b':'))
+                    && matches!(words.get(i + 2), Some(Punct(b'<' | b'('))) =>
+            {
+                Some(2)
+            }
+            Punct(b'{') if is_body(words, i) => {
+                self.in_a.insert(self.a.closing[i], Closing::Dropped);
+                Some(1)
+            }
+            Punct(b'(') if prev == Some(&Punct(b'(')) => {
+                self.in_a.insert(self.a.closing[i], Closing::Dropped);
+                Some(1)
+            }
+            // `vec!(..)` becomes `vec![..]`.
+            Punct(b'(' | b'{')
+                if prev == Some(&Punct(b'!'))
+                    && is_text(i.checked_sub(2).map(|i| &words[i]), "vec")
+                    && self.b.words.get(j) == Some(&Punct(b'[')) =>
+            {
+                self.in_a.insert(self.a.closing[i], Closing::Becomes(b']'));
+                self.in_b.insert(j, Closing::Dropped);
+                Some(1)
+            }
+            Punct(b':')
+                if self.config.use_field_init_shorthand() && prev.is_some() && prev == next =>
+            {
+                Some(2)
+            }
+            Text(t) if t == "where" => ends_list(next).then_some(1),
+            Text(t) if t == "in" => is_text(next, "crate")
+                .then_some(1)
+                .or(is_text(next, "self").then_some(1))
+                .or(is_text(next, "super").then_some(1)),
+            Text(t) if t == "\"C\"" => is_text(prev, "extern").then_some(1),
+            Text(t) if self.config.use_try_shorthand() && (t == "try" || t == "r#try") => {
+                if next != Some(&Punct(b'!')) {
+                    return None;
+                }
+                self.in_a
+                    .insert(self.a.closing[i + 2], Closing::Becomes(b'?'));
+                Some(3)
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether the word `j` of the output was added on purpose.
+    fn is_added(&mut self, i: usize, j: usize) -> bool {
+        let words = &self.b.words;
+        let prev = j.checked_sub(1).map(|j| &words[j]);
+        let next = words.get(j + 1);
+        match words.get(j) {
+            Some(Punct(b',')) => {
+                let after_dropped_block = i > 0 && self.in_a.contains_key(&(i - 1));
+                ends_list(next) || after_dropped_block
+            }
+            Some(Punct(b';')) => {
+                matches!(next, None | Some(Punct(b'}'))) || matches!(prev, Some(Punct(b')' | b']')))
+            }
+            Some(Punct(b'|')) => starts_pattern(prev),
+            Some(Punct(b'{')) if is_body(words, j) => {
+                self.in_b.insert(self.b.closing[j], Closing::Dropped);
+                true
+            }
+            Some(Text(t)) if t == "\"C\"" => matches!(prev, Some(Text(t)) if t == "extern"),
+            _ => false,
+        }
+    }
+}
+
+/// Whether a separator before this word is at the end of a list.
+fn ends_list(next: Option<&Word<'_>>) -> bool {
+    match next {
+        None => true,
+        Some(Punct(b)) => matches!(
+            b,
+            b')' | b']' | b'}' | b'>' | b'|' | b'{' | b'=' | b';' | b','
+        ),
+        Some(_) => false,
+    }
+}
+
+/// Whether the `|` after this word is one in front of a pattern.
+fn starts_pattern(prev: Option<&Word<'_>>) -> bool {
+    match prev {
+        Some(Punct(b)) => matches!(b, b'{' | b'}' | b',' | b'(' | b'[' | b']' | b'|'),
+        Some(Text(t)) => t == "let" || t == "for",
+        _ => false,
+    }
+}
+
+/// Whether the brace at `i` is around the body of a closure or match arm.
+fn is_body(words: &[Word<'_>], i: usize) -> bool {
+    match i.checked_sub(1).map(|i| &words[i]) {
+        Some(Punct(b'|')) => true,
+        Some(Punct(b'>')) => i > 1 && words[i - 2] == Punct(b'='),
+        _ => false,
+    }
+}

@@ -16,6 +16,7 @@ use crate::syntax::lexer::lex;
 use crate::syntax::parser::Parser;
 use crate::syntax::span::{BytePos, Span};
 use crate::utils::{contains_skip, indent_next_line};
+use crate::verify::{Change, verify};
 use crate::visitor::FmtVisitor;
 
 /// What the layout code noticed, apart from its output.
@@ -133,6 +134,8 @@ pub enum FormatError {
     },
     /// The layout code failed; the file has to stay as it is.
     Internal(String),
+    /// The output would not be the same code, or miss a comment.
+    Altered(String),
 }
 
 impl std::fmt::Display for FormatError {
@@ -144,6 +147,7 @@ impl std::fmt::Display for FormatError {
                 message,
             } => write!(f, "{line}:{column}: {message}"),
             FormatError::Internal(message) => write!(f, "cannot be formatted: {message}"),
+            FormatError::Altered(what) => write!(f, "left as it is: formatting would {what}"),
         }
     }
 }
@@ -167,6 +171,18 @@ pub fn format_text(text: &str, config: &Config) -> Result<Formatted, FormatError
     skip.update_with_attrs(&file.krate.attrs);
     let layout = catch_unwind(AssertUnwindSafe(|| lay_out(&file, config, &skip, false)))
         .map_err(|panic| FormatError::Internal(panic_message(&*panic)))?;
+    if layout.text != *source {
+        verify(&source, &layout.text, config).map_err(|change| {
+            FormatError::Altered(match change {
+                Change::Code(at) => {
+                    let line = file.source.line_of_byte_pos(BytePos::from_usize(at));
+                    format!("change the code in line {line}")
+                }
+                Change::Comments => "lose or change a comment".into(),
+                Change::Unreadable => "result in invalid code".into(),
+            })
+        })?;
+    }
     Ok(Formatted {
         text: layout.text,
         warnings: layout.warnings,
