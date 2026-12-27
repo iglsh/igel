@@ -10,6 +10,7 @@ Igel uses `YEAR.MINOR.PATCH` for stable versions. Release candidates append
 
 - URC unwinds panics, has native thread-locals and builds against the toolchain's own std and
   libtest by default.
+- URC checks borrows and lifetimes through calls, closures and destructors.
 - Fix fresh test programs occasionally being killed at launch on macOS while Igel stored them.
 
 ## [2027.1.0-rc.3] - 2026-12-13
