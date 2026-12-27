@@ -67,4 +67,4 @@ jobs:
           done
           bash .release-workflow/.github/scripts/publish-crates.sh "$version" \
             igel-common igel-manifest igel-graph igel-fingerprint igel-compiler igel-cas \
-            igel-registry igel-resolver igel-scheduler igel
+            igel-registry igel-resolver igel-scheduler igel-fmt igel

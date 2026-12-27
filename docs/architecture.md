@@ -16,6 +16,7 @@ igl CLI
 ├── igel-scheduler    (Execution engine: pipelining, jobserver integration, memory throttling, schedule telemetry)
 ├── igel-compiler     (Compilation runner: direct rustc invocations, build script execution, diagnostic capture)
 ├── igel-cas          (Artifact store: content-addressable store, atomic filesystem writes, LRU maintenance)
+├── igel-fmt         (Rust formatter: lossless lexer and parser, rustfmt's layout, check that nothing got lost)
 └── igel-common       (Core primitives: shared domain types, toolchain discovery, configuration loader)
 ```
 
