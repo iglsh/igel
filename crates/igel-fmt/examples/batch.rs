@@ -11,9 +11,6 @@ use igel_fmt::format_text;
 
 fn main() {
     let threads = std::env::args().nth(1).map_or(1, |n| n.parse().unwrap());
-    if std::env::var_os("SHOW_PANICS").is_none() {
-        std::panic::set_hook(Box::new(|_| ()));
-    }
     let lines: Vec<String> = std::io::stdin().lock().lines().map_while(Result::ok).collect();
     let next = AtomicUsize::new(0);
     let work = || {

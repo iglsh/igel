@@ -9,7 +9,7 @@ use core::hash::{Hash, Hasher};
 
 use crate::syntax::ast::{self, UseTreeKind};
 use crate::syntax::span::{BytePos, DUMMY_SP, Span};
-use crate::syntax::symbol::{Ident, sym};
+use crate::syntax::symbol::Ident;
 
 use crate::comment::combine_strs_with_missing_comments;
 use crate::config::ImportGranularity;

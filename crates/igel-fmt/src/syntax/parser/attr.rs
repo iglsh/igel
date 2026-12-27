@@ -3,7 +3,7 @@ use super::super::token::TokenKind;
 use super::{PResult, Parser, PathStyle};
 
 impl Parser {
-    pub(super) fn parse_outer_attributes(&mut self) -> PResult<AttrVec> {
+    pub fn parse_outer_attributes(&mut self) -> PResult<AttrVec> {
         let mut attrs = AttrVec::new();
         loop {
             match self.token.kind {

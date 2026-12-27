@@ -522,46 +522,8 @@ fn attr_prefix(attr: &ast::Attribute) -> &'static str {
     }
 }
 
-pub(crate) trait MetaVisitor<'ast> {
-    fn visit_meta_item(&mut self, meta_item: &'ast ast::MetaItem) {
-        match meta_item.kind {
-            ast::MetaItemKind::Word => self.visit_meta_word(meta_item),
-            ast::MetaItemKind::List(ref list) => self.visit_meta_list(meta_item, list),
-            ast::MetaItemKind::NameValue(ref lit) => self.visit_meta_name_value(meta_item, lit),
-        }
-    }
-
-    fn visit_meta_list(
-        &mut self,
-        _meta_item: &'ast ast::MetaItem,
-        list: &'ast [ast::MetaItemInner],
-    ) {
-        for nm in list {
-            self.visit_meta_item_inner(nm);
-        }
-    }
-
-    fn visit_meta_word(&mut self, _meta_item: &'ast ast::MetaItem) {}
-
-    fn visit_meta_name_value(
-        &mut self,
-        _meta_item: &'ast ast::MetaItem,
-        _lit: &'ast ast::MetaItemLit,
-    ) {
-    }
-
-    fn visit_meta_item_inner(&mut self, nm: &'ast ast::MetaItemInner) {
-        match nm {
-            ast::MetaItemInner::MetaItem(meta_item) => self.visit_meta_item(meta_item),
-            ast::MetaItemInner::Lit(lit) => self.visit_meta_item_lit(lit),
-        }
-    }
-
-    fn visit_meta_item_lit(&mut self, _lit: &'ast ast::MetaItemLit) {}
-}
-
 /// The content of a string literal.
-fn string_value(literal: &str) -> Option<String> {
+pub(crate) fn string_value(literal: &str) -> Option<String> {
     if let Some(raw) = literal.strip_prefix('r') {
         let hashes = raw.len() - raw.trim_start_matches('#').len();
         return Some(raw[hashes + 1..raw.len() - hashes - 1].to_string());

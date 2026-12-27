@@ -542,7 +542,7 @@ impl Chain {
     fn convert_try(expr: &ast::Expr, context: &RewriteContext<'_>) -> ast::Expr {
         match &expr.kind {
             ast::ExprKind::MacCall(mac) if context.config.use_try_shorthand() => {
-                convert_try_mac(mac, context).unwrap_or(expr.clone())
+                convert_try_mac(mac).unwrap_or(expr.clone())
             }
             _ => expr.clone(),
         }

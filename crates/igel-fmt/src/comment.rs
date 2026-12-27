@@ -1259,17 +1259,13 @@ impl<T: Iterator> MultiPeek<T> {
         }
     }
 
-    /// The first item not peeked at since the last `next` or `reset_peek`.
+    /// The first item not peeked at since the last `next`.
     fn peek(&mut self) -> Option<&T::Item> {
         if self.peeked == self.ahead.len() {
             self.ahead.push_back(self.iter.next()?);
         }
         self.peeked += 1;
         self.ahead.get(self.peeked - 1)
-    }
-
-    fn reset_peek(&mut self) {
-        self.peeked = 0;
     }
 
     fn next(&mut self) -> Option<T::Item> {

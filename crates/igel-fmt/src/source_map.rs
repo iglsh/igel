@@ -33,7 +33,7 @@ impl SnippetProvider {
         self.src.get(span.lo().to_usize()..span.hi().to_usize())
     }
 
-    pub(crate) fn entire_snippet(&self) -> &str {
+    pub(crate) fn entire_snippet(&self) -> &Rc<str> {
         &self.src
     }
 

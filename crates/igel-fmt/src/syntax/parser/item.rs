@@ -145,7 +145,7 @@ impl Parser {
             let span = const_span.to(block.span);
             ItemKind::ConstBlock(ConstBlockItem { span, block })
         } else if let Const::Yes(_) = self.parse_constness() {
-            ItemKind::Const(Box::new(self.parse_const_item(take_default())?))
+            ItemKind::Const(Box::new(self.parse_const_item(take_default(), false)?))
         } else if self.is_reuse_item() {
             take_default();
             self.skip_delegation()?;
@@ -154,6 +154,10 @@ impl Parser {
             || self.check_keyword(kw::Unsafe) && self.is_keyword_ahead(1, &[kw::Mod])
         {
             self.parse_item_mod(attrs)?
+        } else if self.check_keyword(kw::Type) && self.is_keyword_ahead(1, &[kw::Const]) {
+            self.bump();
+            self.bump();
+            ItemKind::Const(Box::new(self.parse_const_item(take_default(), true)?))
         } else if self.eat_keyword(kw::Type) {
             ItemKind::TyAlias(Box::new(self.parse_type_alias(take_default())?))
         } else if self.eat_keyword(kw::Enum) {
@@ -577,7 +581,11 @@ impl Parser {
     }
 
     /// After the `const`.
-    fn parse_const_item(&mut self, defaultness: Defaultness) -> PResult<ConstItem> {
+    fn parse_const_item(
+        &mut self,
+        defaultness: Defaultness,
+        is_type: bool,
+    ) -> PResult<ConstItem> {
         let ident = self.parse_ident_or_underscore()?;
         let mut generics = self.parse_generics()?;
         self.expect(TokenKind::Colon)?;
@@ -595,6 +603,7 @@ impl Parser {
         self.expect_semi()?;
         Ok(ConstItem {
             defaultness,
+            is_type,
             ident,
             generics,
             ty,
@@ -753,7 +762,7 @@ impl Parser {
         let attrs = self.parse_outer_attributes()?;
         let lo = self.token.span;
         let vis = self.parse_visibility()?;
-        let ident = self.parse_ident()?;
+        let ident = self.parse_ident_or_underscore()?;
         let data = match self.token.kind {
             TokenKind::OpenBrace => self.parse_record_struct_body()?,
             TokenKind::OpenParen => VariantData::Tuple(self.parse_tuple_struct_body()?),

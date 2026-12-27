@@ -9,7 +9,6 @@
 // List-like invocations with parentheses will be formatted as function calls,
 // and those with brackets will be formatted as array literals.
 
-use std::borrow::Cow;
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -22,10 +21,10 @@ use crate::syntax::symbol::{Ident, Symbol};
 
 use crate::comment::{
     CharClasses, FindUncommented, FullCodeCharKind, LineClasses,
-    combine_strs_with_missing_comments, contains_comment, recover_comment_removed, rewrite_comment,
+    contains_comment,
 };
 use crate::config::*;
-use crate::config::{ControlBraceStyle, StyleEdition};
+use crate::config::StyleEdition;
 use crate::expr::{RhsAssignKind, rewrite_array, rewrite_assign_rhs};
 use crate::header::{HeaderPart, format_header};
 use crate::lists::{ListFormatting, itemize_list, write_list};
@@ -38,8 +37,8 @@ use crate::shape::{Indent, Shape};
 use crate::source_map::SpanUtils;
 use crate::spanned::Spanned;
 use crate::utils::{
-    extra_offset, filtered_str_fits, indent_next_line, is_empty_line,
-    last_line_contains_single_line_comment, mk_sp, remove_trailing_white_spaces, rewrite_ident,
+    filtered_str_fits, indent_next_line, is_empty_line,
+    mk_sp, remove_trailing_white_spaces, rewrite_ident,
     trim_left_preserve_layout,
 };
 use crate::visitor::FmtVisitor;
@@ -197,7 +196,7 @@ fn rewrite_macro_inner(
     is_nested_macro: bool,
 ) -> RewriteResult {
     if context.config.use_try_shorthand() {
-        if let Some(expr) = convert_try_mac(mac, context) {
+        if let Some(expr) = convert_try_mac(mac) {
             context.leave_macro();
             return expr.rewrite_result(context, shape);
         }
@@ -225,7 +224,6 @@ fn rewrite_macro_inner(
             Delimiter::Parenthesis => Ok(format!("{macro_name}()")),
             Delimiter::Bracket => Ok(format!("{macro_name}[]")),
             Delimiter::Brace => Ok(format!("{macro_name} {{}}")),
-            _ => unreachable!(),
         };
     }
     // Format well-known macros which cannot be parsed as a valid AST.
@@ -350,7 +348,6 @@ fn rewrite_macro_inner(
                 None => Ok(format!("{macro_name} {snippet}")),
             }
         }
-        _ => unreachable!(),
     }
 }
 
@@ -426,7 +423,7 @@ pub(crate) fn rewrite_macro_def(
     }
 
     let ts = def.body.tokens.clone();
-    let mut parser = MacroParser::new(ts.iter());
+    let mut parser = MacroParser::new(ts.iter(), def.has_args);
     let parsed_def = match parser.parse() {
         Some(def) => def,
         None => return snippet,
@@ -1139,10 +1136,7 @@ fn next_space(tok: &TokenKind) -> SpaceState {
 /// Tries to convert a macro use into a short hand try expression. Returns `None`
 /// when the macro is not an instance of `try!` (or parsing the inner expression
 /// failed).
-pub(crate) fn convert_try_mac(
-    mac: &ast::MacCall,
-    context: &RewriteContext<'_>,
-) -> Option<ast::Expr> {
+pub(crate) fn convert_try_mac(mac: &ast::MacCall) -> Option<ast::Expr> {
     let path = &pprust::path_to_string(&mac.path);
     if path == "try" || path == "r#try" {
         let ts = mac.args.tokens.clone();
@@ -1176,11 +1170,13 @@ pub(crate) fn macro_style(mac: &ast::MacCall, context: &RewriteContext<'_>) -> D
 // Currently we do not attempt to parse any further than that.
 struct MacroParser {
     iter: TokenTrees,
+    /// `macro name(..) {..}`, which has no `=>`.
+    has_args: bool,
 }
 
 impl MacroParser {
-    const fn new(iter: TokenTrees) -> Self {
-        Self { iter }
+    const fn new(iter: TokenTrees, has_args: bool) -> Self {
+        Self { iter, has_args }
     }
 
     // (`(` ... `)` `=>` `{` ... `}`)*
@@ -1203,13 +1199,14 @@ impl MacroParser {
             TokenTree::Delimited(delimited_span, d, _) => (delimited_span.open.lo(), d),
         };
         
-        match self.iter.next()? {
-            TokenTree::Token(
-                Token {
+        if !self.has_args {
+            match self.iter.next()? {
+                TokenTree::Token(Token {
                     kind: TokenKind::FatArrow,
                     ..
                 }) => {}
-            _ => return None,
+                _ => return None,
+            }
         }
         let (mut hi, body, whole_body) = match self.iter.next()? {
             TokenTree::Token(..) => return None,
@@ -1467,14 +1464,13 @@ fn rewrite_macro_with_items(
     span: Span,
 ) -> RewriteResult {
     let style_to_delims = |style| match style {
-        Delimiter::Parenthesis => Ok(("(", ")")),
-        Delimiter::Bracket => Ok(("[", "]")),
-        Delimiter::Brace => Ok((" {", "}")),
-        _ => Err(RewriteError::Unknown),
+        Delimiter::Parenthesis => ("(", ")"),
+        Delimiter::Bracket => ("[", "]"),
+        Delimiter::Brace => (" {", "}"),
     };
 
-    let (opener, closer) = style_to_delims(style)?;
-    let (original_opener, _) = style_to_delims(original_style)?;
+    let (opener, closer) = style_to_delims(style);
+    let (original_opener, _) = style_to_delims(original_style);
     let trailing_semicolon = match style {
         Delimiter::Parenthesis | Delimiter::Bracket if position == MacroPosition::Item => ";",
         _ => "",

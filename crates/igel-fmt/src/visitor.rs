@@ -2,7 +2,6 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::syntax::ast;
-use crate::syntax::token;
 use crate::syntax::span::{BytePos, Span};
 use crate::syntax::token::Delimiter;
 use crate::syntax::symbol::{Ident};
@@ -584,7 +583,6 @@ impl<'b, 'a: 'b> FmtVisitor<'a> {
                 let ast::Fn {
                     defaultness,
                     ref sig,
-                    ident,
                     ref generics,
                     ref body,
                     ..

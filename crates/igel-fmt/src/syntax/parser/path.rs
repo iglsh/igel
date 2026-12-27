@@ -193,6 +193,11 @@ impl Parser {
                 }
             } else if self.token.can_begin_const_arg() {
                 GenericArg::Const(self.parse_const_arg()?)
+            } else if self.check_keyword(kw::Const)
+                && self.look_ahead(1, |t| *t == TokenKind::OpenBrace)
+            {
+                let value = self.parse_const_block()?;
+                GenericArg::Const(AnonConst { value })
             } else if self.check_type() {
                 GenericArg::Type(self.parse_ty()?)
             } else {

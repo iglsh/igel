@@ -1476,6 +1476,8 @@ pub struct StaticItem {
 #[derive(Clone, Debug)]
 pub struct ConstItem {
     pub defaultness: Defaultness,
+    /// `type const NAME`
+    pub is_type: bool,
     pub ident: Ident,
     pub generics: Generics,
     pub ty: Box<Ty>,

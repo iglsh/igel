@@ -76,7 +76,7 @@ pub enum Commands {
     Run(RunArgs),
     /// Compile and run the package's benchmarks
     Bench(TestArgs),
-    /// Format every local crate's source with rustfmt
+    /// Format the code, as rustfmt does but built in and in parallel
     Fmt(FmtArgs),
     /// Lint every local crate with clippy (`igl clippy -- -D warnings`)
     Clippy(ClippyArgs),
@@ -511,6 +511,11 @@ pub struct RunArgs {
 
 #[derive(Args, Debug, Clone)]
 pub struct FmtArgs {
+    /// Files to format, with their modules, instead of packages; `-` formats
+    /// stdin to stdout
+    #[arg(value_name = "FILES", conflicts_with_all = ["package", "workspace"])]
+    pub files: Vec<PathBuf>,
+
     #[command(flatten)]
     pub manifest: ManifestArgs,
 
@@ -527,7 +532,20 @@ pub struct FmtArgs {
     #[arg(long)]
     pub check: bool,
 
-    /// Arguments for rustfmt (after `--`), e.g. `-- --check`
+    /// Edition of FILES (default: that of their package)
+    #[arg(long, value_name = "EDITION", value_parser = ["2015", "2018", "2021", "2024"], requires = "files")]
+    pub edition: Option<String>,
+
+    /// Where stdin comes from; decides about its edition and rustfmt.toml
+    #[arg(long, value_name = "PATH", requires = "files")]
+    pub stdin_filepath: Option<PathBuf>,
+
+    /// Use rustfmt instead of the built-in formatter
+    #[arg(long)]
+    pub rustfmt: bool,
+
+    /// Arguments for rustfmt (after `--`), which is then used; `-- --check`
+    /// alone is the same as `--check`
     #[arg(last = true, value_name = "ARGS")]
     pub rustfmt_args: Vec<String>,
 }

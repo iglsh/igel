@@ -4,9 +4,10 @@ use std::cell::{Cell, RefCell};
 use std::cmp::min;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
+use std::sync::Once;
 
 use crate::comment::LineClasses;
-use crate::config::Config;
+use crate::config::{Config, NewlineStyle};
 use crate::shape::Indent;
 use crate::skip::SkipContext;
 use crate::source_map::SnippetProvider;
@@ -156,8 +157,15 @@ impl std::error::Error for FormatError {}
 
 /// Formats the text of a file.
 pub fn format_text(text: &str, config: &Config) -> Result<Formatted, FormatError> {
+    let file = parse_text(text, config)?;
+    let mut skip = SkipContext::default();
+    skip.update_with_attrs(&file.krate.attrs);
+    format_parsed(text, &file, config, &skip)
+}
+
+pub(crate) fn parse_text(text: &str, config: &Config) -> Result<ParsedFile, FormatError> {
     let source: Rc<str> = normalize(text).into();
-    let file = ParsedFile::new(source.clone(), config).map_err(|e| {
+    ParsedFile::new(source.clone(), config).map_err(|e| {
         let at = e.span.lo().to_usize().min(source.len());
         let before = source.get(..at).unwrap_or("");
         let line_start = before.rfind('\n').map_or(0, |i| i + 1);
@@ -166,13 +174,23 @@ pub fn format_text(text: &str, config: &Config) -> Result<Formatted, FormatError
             column: before[line_start..].chars().count() + 1,
             message: e.message,
         }
-    })?;
-    let mut skip = SkipContext::default();
-    skip.update_with_attrs(&file.krate.attrs);
-    let layout = catch_unwind(AssertUnwindSafe(|| lay_out(&file, config, &skip, false)))
+    })
+}
+
+/// Formats a file that was parsed from `text`.
+pub(crate) fn format_parsed(
+    text: &str,
+    file: &ParsedFile,
+    config: &Config,
+    skip: &SkipContext,
+) -> Result<Formatted, FormatError> {
+    STEPS_LEFT.set(1_000_000 + 200 * text.len());
+    let layout = catch_quietly(|| lay_out(file, config, skip, false))
         .map_err(|panic| FormatError::Internal(panic_message(&*panic)))?;
-    if layout.text != *source {
-        verify(&source, &layout.text, config).map_err(|change| {
+    let source = file.source.entire_snippet();
+    let is_unchanged = *layout.text == **source;
+    if !is_unchanged {
+        verify(source, &layout.text, config).map_err(|change| {
             FormatError::Altered(match change {
                 Change::Code(at) => {
                     let line = file.source.line_of_byte_pos(BytePos::from_usize(at));
@@ -184,7 +202,11 @@ pub fn format_text(text: &str, config: &Config) -> Result<Formatted, FormatError
         })?;
     }
     Ok(Formatted {
-        text: layout.text,
+        text: if is_unchanged && config.newline_style() == NewlineStyle::Auto {
+            text.to_string()
+        } else {
+            with_newlines(layout.text, text, config.newline_style())
+        },
         warnings: layout.warnings,
     })
 }
@@ -193,6 +215,57 @@ pub fn format_text(text: &str, config: &Config) -> Result<Formatted, FormatError
 fn normalize(text: &str) -> String {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     text.replace("\r\n", "\n")
+}
+
+/// `formatted` with the ends of lines that `style` asks for. `Auto` takes those of the first
+/// line of `original`.
+fn with_newlines(formatted: String, original: &str, style: NewlineStyle) -> String {
+    let is_windows = match style {
+        NewlineStyle::Windows => true,
+        NewlineStyle::Unix => false,
+        NewlineStyle::Native => cfg!(windows),
+        NewlineStyle::Auto => match original.find('\n') {
+            Some(i) => original[..i].ends_with('\r'),
+            None => cfg!(windows),
+        },
+    };
+    if is_windows {
+        formatted.replace('\n', "\r\n")
+    } else {
+        formatted
+    }
+}
+
+thread_local! {
+    static IS_CATCHING: Cell<bool> = const { Cell::new(false) };
+    static STEPS_LEFT: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Counts the layout of an expression. Several layouts are tried for each, which for closures and
+/// calls in one another takes time exponential in their depth.
+pub(crate) fn count_step() {
+    let left = STEPS_LEFT.get();
+    if left == 0 {
+        panic!("expressions are nested too deeply");
+    }
+    STEPS_LEFT.set(left - 1);
+}
+
+/// Like `catch_unwind`, without a message about the panic.
+fn catch_quietly<T>(f: impl FnOnce() -> T) -> std::thread::Result<T> {
+    static HOOK: Once = Once::new();
+    HOOK.call_once(|| {
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            if !IS_CATCHING.get() || std::env::var_os("SHOW_PANICS").is_some() {
+                previous(info);
+            }
+        }));
+    });
+    let was_catching = IS_CATCHING.replace(true);
+    let result = catch_unwind(AssertUnwindSafe(f));
+    IS_CATCHING.set(was_catching);
+    result
 }
 
 fn panic_message(panic: &(dyn std::any::Any + Send)) -> String {

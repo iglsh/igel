@@ -12,6 +12,7 @@ use crate::comment::{
     CharClasses, FindUncommented, combine_strs_with_missing_comments, contains_comment,
     recover_comment_removed, rewrite_comment, rewrite_missing_comment,
 };
+use crate::formatting::count_step;
 use crate::config::{Config, ControlBraceStyle, HexLiteralCase, IndentStyle, StyleEdition};
 use crate::config::{FloatLiteralTrailingZero};
 use crate::config::*;
@@ -89,7 +90,7 @@ pub(crate) fn format_expr(
     context: &RewriteContext<'_>,
     shape: Shape,
 ) -> RewriteResult {
-
+    count_step();
     if contains_skip(&*expr.attrs) {
         return Ok(context.snippet(expr.span()).to_owned());
     }

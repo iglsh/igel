@@ -23,6 +23,7 @@ igel-fingerprint.workspace = true
 igel-scheduler.workspace = true
 igel-cas.workspace = true
 igel-registry.workspace = true
+igel-fmt.workspace = true
 igel-resolver.workspace = true
 hyprlnk.workspace = true
 hyprcross.workspace = true

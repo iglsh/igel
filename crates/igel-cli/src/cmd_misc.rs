@@ -1,4 +1,4 @@
-//! `new`, `init`, `clean`, `fmt`, `config`, `cas`, `lockfile`.
+//! `new`, `init`, `clean`, `config`, `cas`, `lockfile`.
 
 use anyhow::{Context, Result, bail};
 use colored::Colorize;
@@ -9,13 +9,12 @@ use igel_common::settings::{
 };
 use igel_common::{Edition, IgelConfig};
 use igel_resolver::lockfile::LockfileManager;
-use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::args::*;
 use crate::ui;
-use crate::workspace::{Workspace, find_project_root};
+use crate::workspace::find_project_root;
 
 const RUST_KEYWORDS: &[&str] = &[
     "as", "break", "const", "continue", "crate", "else", "enum", "extern", "false", "fn", "for",
@@ -247,99 +246,6 @@ pub fn clean(args: CleanArgs) -> Result<()> {
     } else {
         ui::summary("nothing to clean");
     }
-    Ok(())
-}
-
-/// `igl fmt`: rustfmt on each crate's entry points (it follows `mod`s), grouped by edition.
-pub fn fmt(mut args: FmtArgs) -> Result<()> {
-    if let Some(i) = args.rustfmt_args.iter().position(|a| a == "--check") {
-        args.rustfmt_args.remove(i);
-        args.check = true;
-    }
-    let ws = Workspace::load(args.manifest.manifest_path.as_deref())?;
-    let selected = ws.select(&args.package, args.workspace, &[])?;
-
-    let mut by_edition: HashMap<Edition, Vec<PathBuf>> = HashMap::new();
-    for &mi in &selected {
-        let m = &ws.members[mi];
-        let entries = by_edition.entry(m.edition).or_default();
-        if let Some(lib) = &m.manifest.lib {
-            entries.push(
-                m.dir
-                    .join(lib.path.as_deref().unwrap_or(Path::new("src/lib.rs"))),
-            );
-        }
-        for t in m
-            .manifest
-            .bin
-            .iter()
-            .chain(&m.manifest.example)
-            .chain(&m.manifest.test)
-            .chain(&m.manifest.bench)
-        {
-            if let Some(p) = &t.path {
-                entries.push(m.dir.join(p));
-            }
-        }
-    }
-
-    let mut total = 0;
-    for entries in by_edition.values_mut() {
-        entries.retain(|p| p.exists());
-        entries.sort();
-        entries.dedup();
-        total += entries.len();
-    }
-    if total == 0 {
-        ui::warn("no local crate source found to format");
-        return Ok(());
-    }
-
-    ui::action(
-        if args.check { "checking" } else { "formatting" },
-        format!("{} target{}", total, if total == 1 { "" } else { "s" }),
-    );
-
-    let rustfmt = std::env::var_os("RUSTFMT")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("rustfmt"));
-
-    let mut needs_formatting = false;
-    let mut groups: Vec<_> = by_edition
-        .into_iter()
-        .filter(|(_, v)| !v.is_empty())
-        .collect();
-    groups.sort_by_key(|(e, _)| e.as_str());
-    for (edition, entries) in groups {
-        let mut cmd = std::process::Command::new(&rustfmt);
-        cmd.arg("--edition").arg(edition.as_str());
-        if args.check {
-            cmd.arg("--check");
-        }
-        cmd.args(&args.rustfmt_args);
-        cmd.args(&entries);
-        let status = cmd.status().with_context(|| {
-            format!(
-                "failed to run `{}` — install it with `rustup component add rustfmt`",
-                rustfmt.display()
-            )
-        })?;
-        if !status.success() {
-            if args.check {
-                needs_formatting = true;
-            } else {
-                bail!("rustfmt exited with an error");
-            }
-        }
-    }
-    if needs_formatting {
-        bail!("some files are not formatted (run `igl fmt` to fix)");
-    }
-    ui::summary(if args.check {
-        "formatting OK".to_string()
-    } else {
-        "formatted".to_string()
-    });
     Ok(())
 }
 

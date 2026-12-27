@@ -77,10 +77,6 @@ impl SkipNameContext {
             Self::Values(values) => values.contains(name),
         }
     }
-
-    pub(crate) fn skip_all(&mut self) {
-        *self = Self::All;
-    }
 }
 
 static RUSTFMT: &str = "rustfmt";

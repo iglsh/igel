@@ -936,6 +936,7 @@ dependencies = [
  "igel-cas",
  "igel-common",
  "igel-fingerprint",
+ "igel-fmt",
  "igel-graph",
  "igel-manifest",
  "igel-registry",
@@ -1042,11 +1043,9 @@ dependencies = [
 name = "igel-fmt"
 version = "2027.1.0-rc.3"
 dependencies = [
- "serde",
+ "rayon",
  "tempfile",
- "thiserror",
  "toml",
- "tracing",
  "unicode-ident",
  "unicode-width",
 ]

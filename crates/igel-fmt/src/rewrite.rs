@@ -4,7 +4,6 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::syntax::span::{Span};
-use thiserror::Error;
 
 use crate::formatting::FormatReport;
 use crate::config::{Config, IndentStyle};
@@ -35,29 +34,17 @@ pub(crate) enum MacroErrorKind {
     Unknown,
 }
 
-impl std::fmt::Display for MacroErrorKind {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            MacroErrorKind::ParseFailure => write!(f, "(parse failure)"),
-            MacroErrorKind::ReplaceMacroVariable => write!(f, "(replacing macro variables with $)"),
-            MacroErrorKind::Unknown => write!(f, ""),
-        }
-    }
-}
-
-#[derive(Clone, Error, Debug)]
+/// The fields are there for debug output.
+#[allow(dead_code)]
+#[derive(Clone, Debug)]
 pub(crate) enum RewriteError {
-    #[error("Formatting was skipped due to skip attribute or out of file range.")]
     SkipFormatting,
 
-    #[error("It exceeds the required width of {configured_width} for the span: {span:?}")]
     ExceedsMaxWidth { configured_width: usize, span: Span },
 
-    #[error("Failed to format given macro{} at: {span:?}", kind)]
     MacroFailure { kind: MacroErrorKind, span: Span },
 
     /// Format failure that does not fit to above categories.
-    #[error("An unknown error occurred during formatting.")]
     Unknown,
 }
 

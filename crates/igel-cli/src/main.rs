@@ -5,6 +5,7 @@ mod cmd_build;
 mod cmd_coverage;
 mod cmd_deps;
 mod cmd_explain;
+mod cmd_fmt;
 mod cmd_graph;
 mod cmd_install;
 mod cmd_misc;
@@ -135,7 +136,7 @@ fn main() {
         Commands::Test(a) => cmd_test::run(a, Mode::Test),
         Commands::Bench(a) => cmd_test::run(a, Mode::Bench),
         Commands::Run(a) => cmd_build::run(a),
-        Commands::Fmt(a) => cmd_misc::fmt(a),
+        Commands::Fmt(a) => cmd_fmt::fmt(a),
         Commands::Clippy(a) => cmd_build::clippy(a),
         Commands::Doc(a) => cmd_build::doc(a),
         Commands::Rustc(a) => cmd_build::rustc(a),

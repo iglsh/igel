@@ -1999,6 +1999,10 @@ pub(crate) struct StaticParts<'a> {
     span: Span,
 }
 
+fn const_prefix(item: &ast::ConstItem) -> &'static str {
+    if item.is_type { "type const" } else { "const" }
+}
+
 impl<'a> StaticParts<'a> {
     pub(crate) fn from_item(item: &'a ast::Item) -> Self {
         let (defaultness, prefix, safety, ident, ty, mutability, expr_opt, generics) =
@@ -2015,7 +2019,7 @@ impl<'a> StaticParts<'a> {
                 ),
                 ast::ItemKind::Const(c) => (
                     Some(c.defaultness),
-                    "const",
+                    const_prefix(c),
                     ast::Safety::Default,
                     c.ident,
                     &c.ty,
@@ -2040,14 +2044,18 @@ impl<'a> StaticParts<'a> {
     }
 
     pub(crate) fn from_trait_item(ti: &'a ast::AssocItem, ident: Ident) -> Self {
-        let (defaultness, ty, expr_opt, generics) = match &ti.kind {
-            ast::AssocItemKind::Const(c) => {
-                (c.defaultness, &c.ty, c.body.as_deref(), Some(&c.generics))
-            }
+        let (defaultness, prefix, ty, expr_opt, generics) = match &ti.kind {
+            ast::AssocItemKind::Const(c) => (
+                c.defaultness,
+                const_prefix(c),
+                &c.ty,
+                c.body.as_deref(),
+                Some(&c.generics),
+            ),
             _ => unreachable!(),
         };
         StaticParts {
-            prefix: "const",
+            prefix,
             safety: ast::Safety::Default,
             vis: &ti.vis,
             ident,
@@ -2061,14 +2069,18 @@ impl<'a> StaticParts<'a> {
     }
 
     pub(crate) fn from_impl_item(ii: &'a ast::AssocItem, ident: Ident) -> Self {
-        let (defaultness, ty, expr_opt, generics) = match &ii.kind {
-            ast::AssocItemKind::Const(c) => {
-                (c.defaultness, &c.ty, c.body.as_deref(), Some(&c.generics))
-            }
+        let (defaultness, prefix, ty, expr_opt, generics) = match &ii.kind {
+            ast::AssocItemKind::Const(c) => (
+                c.defaultness,
+                const_prefix(c),
+                &c.ty,
+                c.body.as_deref(),
+                Some(&c.generics),
+            ),
             _ => unreachable!(),
         };
         StaticParts {
-            prefix: "const",
+            prefix,
             safety: ast::Safety::Default,
             vis: &ii.vis,
             ident,
@@ -2675,12 +2687,7 @@ fn rewrite_fn_base(
                 .unwrap_or(ret_shape)
         };
 
-        let exceeds_max_width = last_line_width(&result, context.config.tab_spaces()) + ret_str_len
-            > context.config.max_width();
-
-        if multi_line_ret_str
-            || ret_should_indent
-        {
+        if multi_line_ret_str || ret_should_indent {
             // Now that we know the proper indent and width, we need to
             // re-layout the return type.
             let ret_str = fd.output.rewrite_result(context, ret_shape)?;

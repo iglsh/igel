@@ -552,6 +552,19 @@ impl Comparison<'_, '_> {
                 self.in_a.insert(self.a.closing[i], Closing::Dropped);
                 Some(1)
             }
+            // `macro name { (..) => {..} }` becomes `macro name(..) {..}`.
+            Punct(b'{') if is_text(i.checked_sub(2).map(|i| &words[i]), "macro") => {
+                let arrow = self.a.closing[i + 1] + 1;
+                let body_end = self.a.closing[arrow + 2];
+                if words.get(arrow..arrow + 2)? != [Punct(b'='), Punct(b'>')] || body_end == 0 {
+                    return None;
+                }
+                let semicolon = (words.get(body_end + 1)? == &Punct(b';')).then_some(body_end + 1);
+                let dropped = [arrow, arrow + 1, self.a.closing[i]];
+                let dropped = dropped.into_iter().chain(semicolon);
+                self.in_a.extend(dropped.map(|i| (i, Closing::Dropped)));
+                Some(1)
+            }
             Punct(b'(') if prev == Some(&Punct(b'(')) => {
                 self.in_a.insert(self.a.closing[i], Closing::Dropped);
                 Some(1)
@@ -606,6 +619,22 @@ impl Comparison<'_, '_> {
             Some(Punct(b'{')) if is_body(words, j) => {
                 self.in_b.insert(self.b.closing[j], Closing::Dropped);
                 true
+            }
+            // `(|| 1..).method()` for `|| 1.. .method()`, and `(1.).method()`.
+            Some(Punct(b'(')) => {
+                let close = self.b.closing[j];
+                let is_receiver = words.get(close + 1) == Some(&Punct(b'.'))
+                    && match next {
+                        Some(Punct(byte)) => *byte == b'|',
+                        Some(Text(t)) => {
+                            t.ends_with('.') || matches!(&**t, "move" | "static" | "async")
+                        }
+                        _ => false,
+                    };
+                if is_receiver {
+                    self.in_b.insert(close, Closing::Dropped);
+                }
+                is_receiver
             }
             Some(Text(t)) if t == "\"C\"" => matches!(prev, Some(Text(t)) if t == "extern"),
             _ => false,

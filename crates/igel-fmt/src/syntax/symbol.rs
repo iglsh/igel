@@ -122,6 +122,20 @@ pub enum Edition {
     Edition2024,
 }
 
+impl std::str::FromStr for Edition {
+    type Err = ();
+
+    fn from_str(s: &str) -> Result<Edition, ()> {
+        Ok(match s {
+            "2015" => Edition::Edition2015,
+            "2018" => Edition::Edition2018,
+            "2021" => Edition::Edition2021,
+            "2024" => Edition::Edition2024,
+            _ => return Err(()),
+        })
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub struct Ident {
     pub name: Symbol,

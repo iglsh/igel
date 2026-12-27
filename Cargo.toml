@@ -180,6 +180,8 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.igel-compiler]
 opt-level = 3
+[profile.dev.package.igel-fmt]
+opt-level = 3
 [profile.dev.package.igel-registry]
 opt-level = 3
 [profile.dev.package.igel-resolver]
