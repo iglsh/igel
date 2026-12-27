@@ -342,6 +342,7 @@ impl Parser {
         )?;
         generics.where_clause = self.parse_where_clause()?;
         let mut sig_hi = self.prev_token.span;
+        self.skip_contract(attrs)?;
         let body = if self.eat(TokenKind::Semi) {
             sig_hi = self.prev_token.span;
             None
@@ -361,6 +362,26 @@ impl Parser {
             },
             body,
         })
+    }
+
+    /// `contract_requires { .. } contract_ensures { .. }`. These functions stay as they are.
+    fn skip_contract(&mut self, attrs: &mut AttrVec) -> PResult<()> {
+        for name in ["contract_requires", "contract_ensures"] {
+            let is_name = matches!(self.token.kind, TokenKind::Ident(..))
+                && self.buf.text(self.token.span) == name;
+            if !is_name {
+                continue;
+            }
+            let span = self.token.span;
+            self.bump();
+            self.parse_expr()?;
+            attrs.push(Attribute {
+                kind: AttrKind::Keep,
+                style: AttrStyle::Outer,
+                span: span.shrink_to_lo(),
+            });
+        }
+        Ok(())
     }
 
     /// Parameters and return type. `needs_name` tells from the first token of a parameter
@@ -928,6 +949,10 @@ impl Parser {
     fn skip_delegation(&mut self) -> PResult<()> {
         self.bump();
         let mut has_body = false;
+        // Whether the last braces are an argument of `<..>`.
+        let is_argument = |p: &Self| {
+            matches!(p.token.kind, TokenKind::Gt | TokenKind::Shr | TokenKind::Comma)
+        };
         while !has_body && !self.check(TokenKind::Semi) {
             if self.check(TokenKind::Eof) {
                 return self.unexpected("`;`");
@@ -936,6 +961,7 @@ impl Parser {
                 let is_list = self.prev_token == TokenKind::PathSep;
                 has_body = !is_list && self.check(TokenKind::OpenBrace);
                 self.parse_delim_args()?;
+                has_body &= !is_argument(self);
             } else {
                 self.bump();
             }

@@ -39,6 +39,11 @@ pub struct Lit {
 }
 
 impl Lit {
+    /// Only numbers can have a suffix there.
+    pub fn is_allowed_in_attribute(&self) -> bool {
+        self.suffix.is_none() || matches!(self.kind, LitKind::Integer | LitKind::Float)
+    }
+
     /// `1.0`, `1f32`
     pub fn is_semantic_float(&self) -> bool {
         match self.kind {

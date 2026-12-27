@@ -14,21 +14,45 @@ use super::{PResult, SyntaxError};
 
 /// Reads all tokens of `src`, the last one being `Eof`.
 pub fn lex(src: Rc<str>, edition: Edition) -> PResult<TokenBuf> {
+    match lex_until_error(src, edition) {
+        (_, Some(error)) => Err(error),
+        (tokens, None) => Ok(tokens),
+    }
+}
+
+/// The tokens before the first error, and the error. Delimiters without a partner are an error
+/// too, but don't end the tokens.
+pub(crate) fn lex_until_error(
+    src: Rc<str>,
+    edition: Edition,
+) -> (TokenBuf, Option<SyntaxError>) {
+    let mut error = None;
     let mut lexer = Lexer {
         src: &src,
         bytes: src.as_bytes(),
         pos: 0,
         edition,
     };
-    if u32::try_from(src.len()).is_err() {
-        return Err(SyntaxError::new("the file is too large", Span::default()));
-    }
-    lexer.pos = prologue_len(&src)?;
     let mut tokens = Vec::with_capacity(src.len() / 4);
     let mut closing = Vec::with_capacity(src.len() / 4);
     let mut open: Vec<usize> = Vec::new();
+    let start = if u32::try_from(src.len()).is_err() {
+        Err(SyntaxError::new("the file is too large", Span::default()))
+    } else {
+        prologue_len(&src)
+    };
+    let mut next = start.and_then(|pos| {
+        lexer.pos = pos;
+        lexer.next_token()
+    });
     loop {
-        let token = lexer.next_token()?;
+        let token = next.unwrap_or_else(|e| {
+            error.get_or_insert(e);
+            Token {
+                kind: TokenKind::Eof,
+                span: Span::default(),
+            }
+        });
         if token.kind.open_delim().is_some() {
             open.push(tokens.len());
         } else if let Some(delim) = token.kind.close_delim() {
@@ -36,7 +60,10 @@ pub fn lex(src: Rc<str>, edition: Edition) -> PResult<TokenBuf> {
                 Some(i) if tokens_delim(&tokens, i) == Some(delim) => {
                     closing[i] = tokens.len() as u32;
                 }
-                _ => return Err(SyntaxError::new("unexpected closing delimiter", token.span)),
+                _ => {
+                    let e = SyntaxError::new("unexpected closing delimiter", token.span);
+                    error.get_or_insert(e);
+                }
             }
         }
         tokens.push(token);
@@ -44,17 +71,19 @@ pub fn lex(src: Rc<str>, edition: Edition) -> PResult<TokenBuf> {
         if token.kind == TokenKind::Eof {
             break;
         }
+        next = lexer.next_token();
     }
     if let Some(i) = open.pop() {
         let span = tokens[i].span;
-        return Err(SyntaxError::new("this delimiter is never closed", span));
+        error.get_or_insert(SyntaxError::new("this delimiter is never closed", span));
     }
-    Ok(TokenBuf {
+    let tokens = TokenBuf {
         src,
         edition,
         tokens,
         closing,
-    })
+    };
+    (tokens, error)
 }
 
 fn tokens_delim(tokens: &[Token], i: usize) -> Option<super::token::Delimiter> {

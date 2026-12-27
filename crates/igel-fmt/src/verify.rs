@@ -12,7 +12,7 @@ use std::rc::Rc;
 
 use crate::config::{Config, FloatLiteralTrailingZero, HexLiteralCase, ImportGranularity};
 use crate::syntax::ast::AttrStyle;
-use crate::syntax::lexer::lex;
+use crate::syntax::lexer::{lex, lex_until_error};
 use crate::syntax::span::Span;
 use crate::syntax::stream::TokenBuf;
 use crate::syntax::symbol::Edition;
@@ -22,8 +22,8 @@ use crate::syntax::token::TokenKind;
 pub(crate) enum Change {
     /// The code differs from this position of the input on.
     Code(u32),
-    /// The comment there is missing in the output.
-    Comment(u32),
+    /// The comments there are missing in the output.
+    Comments(Vec<u32>),
     /// The output is no Rust at all.
     Unreadable,
 }
@@ -55,7 +55,7 @@ struct Code<'a> {
 pub(crate) fn verify(before: &Rc<str>, after: &str, config: &Config) -> Result<(), Change> {
     let edition = config.edition();
     let a = lex(before.clone(), edition).map_err(|_| Change::Unreadable)?;
-    let b = lex(after.into(), edition).map_err(|_| Change::Unreadable)?;
+    let (b, error) = lex_until_error(after.into(), edition);
     let merges_imports = config.imports_granularity() != ImportGranularity::Preserve;
     let a = Code::new(&a, merges_imports);
     let b = Code::new(&b, merges_imports);
@@ -74,24 +74,38 @@ pub(crate) fn verify(before: &Rc<str>, after: &str, config: &Config) -> Result<(
         in_b: HashMap::new(),
     }
     .run()?;
-    if let Some(at) = first_difference(&a.sorted, &b.sorted) {
-        return Err(Change::Code(at));
+    if error.is_some() {
+        return Err(Change::Unreadable);
     }
-    match first_difference(&a.comments, &b.comments) {
-        Some(at) => Err(Change::Comment(at)),
-        None => Ok(()),
+    if let Some(at) = differences(&a.sorted, &b.sorted).first() {
+        return Err(Change::Code(*at));
+    }
+    let lost = differences(&a.comments, &b.comments);
+    if lost.is_empty() {
+        Ok(())
+    } else {
+        Err(Change::Comments(lost))
     }
 }
 
-/// Where the first of `a` is that `b` has not, or not as often. Both are sorted.
-fn first_difference<T: Ord>(a: &[(T, u32)], b: &[(T, u32)]) -> Option<u32> {
+/// Where those of `a` are that `b` has not, or not as often. Both are sorted.
+fn differences<T: Ord>(a: &[(T, u32)], b: &[(T, u32)]) -> Vec<u32> {
+    let mut missing = Vec::new();
+    let mut has_more = false;
     let mut b = b.iter().peekable();
     for (item, at) in a {
+        while b.next_if(|(other, _)| other < item).is_some() {
+            has_more = true;
+        }
         if b.next_if(|(other, _)| other == item).is_none() {
-            return Some(*at);
+            missing.push(*at);
         }
     }
-    b.next().map(|_| a.last().map_or(0, |(_, at)| *at))
+    missing.sort_unstable();
+    if missing.is_empty() && (has_more || b.next().is_some()) {
+        missing.push(a.last().map_or(0, |(_, at)| *at));
+    }
+    missing
 }
 
 /// Weaker, for options that move code or change comments: every name and literal is still there.
@@ -618,8 +632,9 @@ impl Comparison<'_, '_> {
             }
             // `<T:>` and `trait Name: {}`, but not `where 'a:,`.
             Punct(b':')
-                if matches!(next, Some(Punct(b'>' | b',' | b'{')))
-                    && !matches!(prev, Some(Text(t)) if t.starts_with('\'')) =>
+                if next == Some(&Punct(b'>'))
+                    || matches!(next, Some(Punct(b',' | b'{')))
+                        && !matches!(prev, Some(Text(t)) if t.starts_with('\'')) =>
             {
                 Some(1)
             }

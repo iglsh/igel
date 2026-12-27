@@ -1109,7 +1109,9 @@ fn light_rewrite_comment(
             // `*` in `/*`.
             let first_non_whitespace = l.find(|c| !char::is_whitespace(c));
             let left_trimmed = if let Some(fnw) = first_non_whitespace {
-                if l.as_bytes()[fnw] == b'*' {
+                // Without indentation rustfmt 1.9 leaves a `*` at the start of the line. With it,
+                // it only gets there when run twice.
+                if l.as_bytes()[fnw] == b'*' && (fnw > 0 || offset.width() > 0) {
                     Cow::Owned(format!(" {}", &l[fnw..]))
                 } else {
                     Cow::Borrowed(&l[fnw..])

@@ -119,8 +119,8 @@ impl Parser {
     fn parse_meta_item_lit(&mut self) -> PResult<MetaItemLit> {
         let span = self.token.span;
         let lit = self.parse_token_lit()?;
-        if lit.suffix.is_some() {
-            return self.error_at("suffixed literals are not allowed in attributes", span);
+        if !lit.is_allowed_in_attribute() {
+            return self.error_at("suffixed strings are not allowed in attributes", span);
         }
         Ok(MetaItemLit { lit, span })
     }
@@ -159,7 +159,7 @@ impl Attribute {
             }
             AttrArgs::Delimited(_) => return None,
             AttrArgs::Eq { expr, .. } => match expr.kind {
-                ExprKind::Lit(lit) if lit.suffix.is_none() => {
+                ExprKind::Lit(lit) if lit.is_allowed_in_attribute() => {
                     MetaItemKind::NameValue(MetaItemLit {
                         lit,
                         span: expr.span,

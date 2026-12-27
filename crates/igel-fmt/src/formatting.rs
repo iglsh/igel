@@ -198,8 +198,8 @@ pub(crate) fn parse_text(text: &str, config: &Config) -> Result<ParsedFile, Form
     })
 }
 
-/// Items to leave as they are before giving up on a file. Each means another layout.
-const MAX_KEPT: usize = 20;
+/// Layouts of a file, each with more items left as they are, before giving up on it.
+const MAX_ROUNDS: usize = 20;
 
 /// Formats a file that was parsed from `text`.
 pub(crate) fn format_parsed(
@@ -210,37 +210,56 @@ pub(crate) fn format_parsed(
 ) -> Result<Formatted, FormatError> {
     let source = file.source.entire_snippet().clone();
     let mut kept = Vec::new();
+    let mut rounds = 0;
     loop {
         STEPS_LEFT.set(1_000_000 + 200 * text.len());
-        let layout = catch_quietly(|| lay_out(&file, config, skip, false))
-            .map_err(|panic| FormatError::Internal(panic_message(&*panic)))?;
+        let (layout, change) = catch_quietly(|| {
+            let layout = lay_out(&file, config, skip, false);
+            let change = if *layout.text == *source {
+                None
+            } else {
+                verify(&source, &layout.text, config).err()
+            };
+            (layout, change)
+        })
+        .map_err(|panic| FormatError::Internal(panic_message(&*panic)))?;
         let is_unchanged = *layout.text == *source;
-        let change = if is_unchanged {
-            None
-        } else {
-            verify(&source, &layout.text, config).err()
-        };
         if let Some(change) = change {
+            let (places, what) = match change {
+                Change::Code(at) => (vec![at], "change the code"),
+                Change::Comments(at) => (at, "lose or change a comment"),
+                Change::Unreadable => (Vec::new(), "result in invalid code"),
+            };
             let line = |at| file.source.line_of_byte_pos(at);
-            let (at, what) = match change {
-                Change::Code(at) => (Some(BytePos(at)), "change the code"),
-                Change::Comment(at) => (Some(BytePos(at)), "lose or change a comment"),
-                Change::Unreadable => (None, "result in invalid code"),
+            let error = FormatError::Altered {
+                line: places.first().map(|at| line(BytePos(*at))),
+                what,
             };
-            let item = at
-                .filter(|_| kept.len() < MAX_KEPT)
-                .and_then(|at| keep_item_at(&mut file.krate.items, at));
-            let Some(item) = item else {
-                return Err(FormatError::Altered {
-                    line: at.map(line),
-                    what,
-                });
-            };
-            kept.push((line(item), Warning::Kept(what)));
+            if rounds == MAX_ROUNDS {
+                return Err(error);
+            }
+            rounds += 1;
+            let count = kept.len();
+            for at in places {
+                // Several can be in one item.
+                if kept[count..]
+                    .last()
+                    .is_some_and(|(span, _): &(Span, _)| at < span.hi().0)
+                {
+                    continue;
+                }
+                if let Some(item) = keep_item_at(&mut file.krate.items, BytePos(at)) {
+                    kept.push((item, Warning::Kept(what)));
+                }
+            }
+            if kept.len() == count {
+                return Err(error);
+            }
             continue;
         }
         let mut warnings = layout.warnings;
-        warnings.append(&mut kept);
+        let line = |span: Span| file.source.line_of_byte_pos(span.lo());
+        warnings.extend(kept.iter().map(|(span, warning)| (line(*span), *warning)));
         warnings.sort_by_key(|(line, _)| *line);
         return Ok(Formatted {
             text: if is_unchanged && config.newline_style() == NewlineStyle::Auto {
@@ -285,12 +304,13 @@ thread_local! {
 
 /// Counts the layout of an expression. Several layouts are tried for each, which for closures and
 /// calls in one another takes time exponential in their depth.
-pub(crate) fn count_step() {
+pub(crate) fn count_step(expr: Span) {
     let left = STEPS_LEFT.get();
     if left == 0 {
         panic!("expressions are nested too deeply");
     }
-    STEPS_LEFT.set(left - 1);
+    let len = (expr.hi().0 - expr.lo().0) as usize;
+    STEPS_LEFT.set(left.saturating_sub(1 + len / 64));
 }
 
 /// Like `catch_unwind`, without a message about the panic.

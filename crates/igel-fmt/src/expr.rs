@@ -90,7 +90,7 @@ pub(crate) fn format_expr(
     context: &RewriteContext<'_>,
     shape: Shape,
 ) -> RewriteResult {
-    count_step();
+    count_step(expr.span);
     if contains_skip(&*expr.attrs) {
         return Ok(context.snippet(expr.span()).to_owned());
     }

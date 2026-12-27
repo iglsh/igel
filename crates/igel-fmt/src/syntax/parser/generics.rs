@@ -128,7 +128,11 @@ impl Parser {
         self.expect(TokenKind::Colon)?;
         let ty = self.parse_ty()?;
         let default = if self.eat(TokenKind::Eq) {
-            let default = if self.token.can_begin_const_arg() {
+            let default = if self.check_inline_const(0) {
+                AnonConst {
+                    value: self.parse_const_block()?,
+                }
+            } else if self.token.can_begin_const_arg() {
                 self.parse_const_arg()?
             } else {
                 let span = self.token.span;
@@ -183,7 +187,7 @@ impl Parser {
                     })
                 } else if self.check_type() {
                     let (bound_generic_params, _) = self.parse_higher_ranked_binder()?;
-                    let bounded_ty = self.parse_ty_no_plus()?;
+                    let bounded_ty = self.parse_ty()?;
                     self.expect(TokenKind::Colon)?;
                     WherePredicateKind::BoundPredicate(WhereBoundPredicate {
                         bound_generic_params,

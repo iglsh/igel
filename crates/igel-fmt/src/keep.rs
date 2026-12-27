@@ -2,11 +2,11 @@
 
 use crate::spanned::Spanned;
 use crate::syntax::ast::{self, AttrKind, AttrStyle, Attribute, ItemKind, ModKind};
-use crate::syntax::span::BytePos;
+use crate::syntax::span::{BytePos, Span};
 
 /// Keeps the innermost item at `at`, or if that is kept already the one before it. The position
 /// of the item, `None` if there is none.
-pub(crate) fn keep_item_at(items: &mut [Box<ast::Item>], at: BytePos) -> Option<BytePos> {
+pub(crate) fn keep_item_at(items: &mut [Box<ast::Item>], at: BytePos) -> Option<Span> {
     let (before, item) = split_at(items, at)?;
     if let Some(item) = item {
         let inner = match &mut item.kind {
@@ -28,7 +28,7 @@ pub(crate) fn keep_item_at(items: &mut [Box<ast::Item>], at: BytePos) -> Option<
     Some(keep(&mut last.attrs, last.span))
 }
 
-fn keep_member_at<K>(items: &mut [Box<ast::Item<K>>], at: BytePos) -> Option<BytePos>
+fn keep_member_at<K>(items: &mut [Box<ast::Item<K>>], at: BytePos) -> Option<Span>
 where
     ast::Item<K>: Spanned,
 {
@@ -54,14 +54,14 @@ fn is_kept(attrs: &[Attribute]) -> bool {
     attrs.iter().any(|a| matches!(a.kind, AttrKind::Keep))
 }
 
-fn keep(attrs: &mut ast::AttrVec, span: crate::syntax::span::Span) -> BytePos {
+fn keep(attrs: &mut ast::AttrVec, span: Span) -> Span {
     let start = attrs.first().map_or(span, |attr| attr.span).lo();
-    let span = span.with_lo(start).shrink_to_lo();
+    let span = span.with_lo(start);
     let keep = Attribute {
         kind: AttrKind::Keep,
         style: AttrStyle::Outer,
-        span,
+        span: span.shrink_to_lo(),
     };
     attrs.insert(0, keep);
-    start
+    span
 }
