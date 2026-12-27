@@ -3,7 +3,6 @@
 use anyhow::{Result, bail};
 use colored::Colorize;
 use igel_cas::CasStore;
-use igel_cas::gc::{GcConfig, run_gc};
 use igel_common::settings::{Origin, Value};
 use igel_common::{IgelConfig, Profile};
 use igel_graph::BuildGraph;
@@ -263,14 +262,10 @@ impl Session {
             return;
         };
         if cas.stats().map(|s| s.total_size_bytes).unwrap_or(0) > max {
-            let _ = run_gc(
-                &cas,
-                &GcConfig {
-                    max_size_bytes: Some(max),
-                    max_age_secs: None,
-                    compress_idle_secs: None,
-                },
-            );
+            // Some room, so that the next builds don't exceed it right away.
+            let size = (max - max / 10).to_string();
+            let often = std::time::Duration::from_secs(600);
+            spawn_gc(cas.root(), "last-size-gc", often, &["--max-size", &size]);
         }
     }
 
@@ -281,17 +276,27 @@ impl Session {
 
 /// Background `igl cas gc` at most once a day; a store seen for the first time only gets its stamp.
 fn spawn_daily_gc(root: &std::path::Path, max_age_secs: Option<u64>, compress: Option<u64>) {
-    let stamp = root.join("last-gc");
-    let due = match std::fs::metadata(&stamp).and_then(|m| m.modified()) {
-        Ok(t) => t
-            .elapsed()
-            .is_ok_and(|e| e > std::time::Duration::from_secs(86_400)),
-        Err(_) => {
-            let _ = std::fs::write(&stamp, b"");
-            false
-        }
-    };
-    if !due {
+    if !root.join("last-gc").exists() {
+        let _ = std::fs::write(root.join("last-gc"), b"");
+        return;
+    }
+    let mut args = Vec::new();
+    if let Some(age) = max_age_secs {
+        args.extend(["--max-age".to_string(), age.to_string()]);
+    }
+    if let Some(idle) = compress {
+        args.extend(["--compress-idle".to_string(), idle.to_string()]);
+    }
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let day = std::time::Duration::from_secs(86_400);
+    spawn_gc(root, "last-gc", day, &args);
+}
+
+/// `igl cas gc` in the background, unless the last one started less than `interval` ago.
+fn spawn_gc(root: &std::path::Path, stamp: &str, interval: std::time::Duration, args: &[&str]) {
+    let stamp = root.join(stamp);
+    let last = std::fs::metadata(&stamp).and_then(|m| m.modified());
+    if last.is_ok_and(|t| t.elapsed().is_ok_and(|e| e <= interval)) {
         return;
     }
     let _ = std::fs::write(&stamp, b"");
@@ -299,13 +304,7 @@ fn spawn_daily_gc(root: &std::path::Path, max_age_secs: Option<u64>, compress: O
         return;
     };
     let mut cmd = std::process::Command::new(exe);
-    cmd.args(["cas", "gc"]);
-    if let Some(age) = max_age_secs {
-        cmd.arg("--max-age").arg(age.to_string());
-    }
-    if let Some(idle) = compress {
-        cmd.arg("--compress-idle").arg(idle.to_string());
-    }
+    cmd.args(["cas", "gc"]).args(args);
     let _ = cmd
         .env("IGEL_CAS_DIR", root)
         .env("IGEL_BACKGROUND", "1")

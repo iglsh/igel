@@ -6108,6 +6108,39 @@ fn pinned_workspaces_survive_cleanup_and_idle_entries_are_compressed() {
 }
 
 #[test]
+fn a_store_over_its_limit_shrinks_in_the_background() {
+    let p = Project::new();
+    p.write("Cargo.toml", LIB_MANIFEST);
+    p.write("src/lib.rs", "pub fn f() {}\n");
+    let cas = p.home().join("cas");
+    let build = || p.ok(&["build"]);
+    let stored = || {
+        walkdir::WalkDir::new(cas.join("objects"))
+            .into_iter()
+            .flatten()
+            .filter(|e| e.file_name() == "manifest.json")
+            .count()
+    };
+    build();
+    assert!(stored() > 0);
+    assert!(!cas.join("last-size-gc").exists());
+    p.write("Igel.toml", "[cas]\nmax-size = \"1\"\n");
+    p.write("src/lib.rs", "pub fn f() {}\npub fn g() {}\n");
+    build();
+    let started = std::fs::metadata(cas.join("last-size-gc")).unwrap();
+    let start = std::time::Instant::now();
+    while stored() > 0 {
+        assert!(start.elapsed().as_secs() < 30, "nothing was removed");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    // Not again right after it.
+    p.write("src/lib.rs", "pub fn f() {}\n");
+    build();
+    let last = std::fs::metadata(cas.join("last-size-gc")).unwrap();
+    assert_eq!(started.modified().unwrap(), last.modified().unwrap());
+}
+
+#[test]
 fn tests_can_be_scheduled_one_batch_at_a_time_across_binaries() {
     let p = lib_project();
     let mut tests = String::new();
