@@ -201,19 +201,14 @@ fn format_stdin(place: &Path, edition: Option<Edition>, check: bool) -> Result<(
     if configs.has_errors() {
         bail!("nothing was formatted");
     }
-    let formatted = if config.disable_all_formatting() {
-        text.clone()
-    } else {
-        match on_large_stack(|| format_text(&text, &config)) {
-            Ok(formatted) => {
-                for (line, warning) in &formatted.warnings {
-                    ui::warn(format!("<stdin>:{line}: {warning}"));
-                }
-                formatted.text
-            }
-            Err(e) => bail!("<stdin>:{e}"),
-        }
+    let formatted = match on_large_stack(|| format_text(&text, &config)) {
+        Ok(formatted) => formatted,
+        Err(e) => bail!("<stdin>:{e}"),
     };
+    for (line, warning) in &formatted.warnings {
+        ui::warn(format!("<stdin>:{line}: {warning}"));
+    }
+    let formatted = formatted.text;
     if !check {
         ui::emit(ui::Stream::Out, &formatted);
     } else if formatted != text {

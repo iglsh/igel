@@ -724,7 +724,7 @@ impl<'a> FmtVisitor<'a> {
             // Create visitor for each items, then reorder them.
             let mut buffer = vec![];
             for item in items {
-                self.visit_impl_item(item);
+                self.visit_assoc_item(item);
                 buffer.push((self.buffer.clone(), item.clone()));
                 self.buffer.clear();
             }
@@ -768,7 +768,7 @@ impl<'a> FmtVisitor<'a> {
             }
         } else {
             for item in items {
-                self.visit_impl_item(item);
+                self.visit_assoc_item(item);
             }
         }
     }
@@ -1300,7 +1300,7 @@ pub(crate) fn format_trait(
         visitor.last_pos = block_span.lo() + BytePos(open_pos as u32);
 
         for item in items {
-            visitor.visit_trait_item(item);
+            visitor.visit_assoc_item(item);
         }
 
         visitor.format_missing(item.span.hi() - BytePos(1));
@@ -1663,14 +1663,6 @@ fn format_tuple_struct(
     Some(result)
 }
 
-#[derive(Clone, Copy)]
-pub(crate) enum ItemVisitorKind {
-    Item,
-    AssocTraitItem,
-    AssocImplItem,
-    ForeignItem,
-}
-
 struct TyAliasRewriteInfo<'c, 'g>(
     &'c RewriteContext<'c>,
     Indent,
@@ -1685,10 +1677,8 @@ pub(crate) fn rewrite_type_alias<'a>(
     vis: &ast::Visibility,
     context: &RewriteContext<'a>,
     indent: Indent,
-    visitor_kind: ItemVisitorKind,
     span: Span,
 ) -> RewriteResult {
-    use ItemVisitorKind::*;
 
     let ast::TyAlias {
         defaultness,
@@ -1708,29 +1698,12 @@ pub(crate) fn rewrite_type_alias<'a>(
     // in which they appear, whether they are opaque, and whether they are associated.
     // https://rustc-dev-guide.rust-lang.org/opaque-types-type-alias-impl-trait.html
     // https://github.com/rust-dev-tools/fmt-rfcs/blob/master/guide/items.md#type-aliases
-    match (visitor_kind, &op_ty) {
-        (Item | AssocTraitItem | ForeignItem, Some(op_bounds)) => {
+    match op_ty {
+        Some(op_bounds) => {
             let op = OpaqueType { bounds: op_bounds };
             rewrite_ty(rw_info, Some(bounds), Some(&op), rhs_hi, vis, defaultness)
         }
-        (Item | AssocTraitItem | ForeignItem, None) => {
-            rewrite_ty(rw_info, Some(bounds), ty_opt, rhs_hi, vis, defaultness)
-        }
-        (AssocImplItem, _) => {
-            if let Some(op_bounds) = op_ty {
-                let op = OpaqueType { bounds: op_bounds };
-                rewrite_ty(
-                    rw_info,
-                    Some(bounds),
-                    Some(&op),
-                    rhs_hi,
-                    &DEFAULT_VISIBILITY,
-                    defaultness,
-                )
-            } else {
-                rewrite_ty(rw_info, Some(bounds), ty_opt, rhs_hi, vis, defaultness)
-            }
-        }
+        None => rewrite_ty(rw_info, Some(bounds), ty_opt, rhs_hi, vis, defaultness),
     }
 }
 
@@ -2043,8 +2016,8 @@ impl<'a> StaticParts<'a> {
         }
     }
 
-    pub(crate) fn from_trait_item(ti: &'a ast::AssocItem, ident: Ident) -> Self {
-        let (defaultness, prefix, ty, expr_opt, generics) = match &ti.kind {
+    pub(crate) fn from_assoc_item(item: &'a ast::AssocItem, ident: Ident) -> Self {
+        let (defaultness, prefix, ty, expr_opt, generics) = match &item.kind {
             ast::AssocItemKind::Const(c) => (
                 c.defaultness,
                 const_prefix(c),
@@ -2057,39 +2030,14 @@ impl<'a> StaticParts<'a> {
         StaticParts {
             prefix,
             safety: ast::Safety::Default,
-            vis: &ti.vis,
+            vis: &item.vis,
             ident,
             generics,
             ty,
             mutability: ast::Mutability::Not,
             expr_opt,
             defaultness: Some(defaultness),
-            span: ti.span,
-        }
-    }
-
-    pub(crate) fn from_impl_item(ii: &'a ast::AssocItem, ident: Ident) -> Self {
-        let (defaultness, prefix, ty, expr_opt, generics) = match &ii.kind {
-            ast::AssocItemKind::Const(c) => (
-                c.defaultness,
-                const_prefix(c),
-                &c.ty,
-                c.body.as_deref(),
-                Some(&c.generics),
-            ),
-            _ => unreachable!(),
-        };
-        StaticParts {
-            prefix,
-            safety: ast::Safety::Default,
-            vis: &ii.vis,
-            ident,
-            generics,
-            ty,
-            mutability: ast::Mutability::Not,
-            expr_opt,
-            defaultness: Some(defaultness),
-            span: ii.span,
+            span: item.span,
         }
     }
 }
@@ -3511,8 +3459,7 @@ impl Rewrite for ast::ForeignItem {
                 .map(|s| s + ";")
             }
             ast::ForeignItemKind::TyAlias(ref ty_alias) => {
-                let kind = ItemVisitorKind::ForeignItem;
-                rewrite_type_alias(ty_alias, &self.vis, context, shape.indent, kind, self.span)
+                rewrite_type_alias(ty_alias, &self.vis, context, shape.indent, self.span)
             }
             ast::ForeignItemKind::MacCall(ref mac) => {
                 rewrite_macro(mac, context, shape, MacroPosition::Item)

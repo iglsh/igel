@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
-use crate::config::{Config, FloatLiteralTrailingZero, HexLiteralCase};
+use crate::config::{Config, FloatLiteralTrailingZero, HexLiteralCase, ImportGranularity};
 use crate::syntax::ast::AttrStyle;
 use crate::syntax::lexer::lex;
 use crate::syntax::span::Span;
@@ -55,9 +55,14 @@ pub(crate) fn verify(before: &Rc<str>, after: &str, config: &Config) -> Result<(
     let edition = config.edition();
     let a = lex(before.clone(), edition).map_err(|_| Change::Unreadable)?;
     let b = lex(after.into(), edition).map_err(|_| Change::Unreadable)?;
-    let a = Code::new(&a);
-    let b = Code::new(&b);
-    if config.reorder_impl_items() {
+    let merges_imports = config.imports_granularity() != ImportGranularity::Preserve;
+    let a = Code::new(&a, merges_imports);
+    let b = Code::new(&b, merges_imports);
+    let rewrites_comments = config.wrap_comments()
+        || config.normalize_comments()
+        || config.normalize_doc_attributes()
+        || config.format_code_in_doc_comments();
+    if config.reorder_impl_items() || config.condense_wildcard_suffixes() || rewrites_comments {
         return same_words_in_any_order(&a, &b);
     }
     Comparison {
@@ -71,11 +76,7 @@ pub(crate) fn verify(before: &Rc<str>, after: &str, config: &Config) -> Result<(
     if a.sorted != b.sorted {
         return Err(Change::Code(first_import(&a, &b)));
     }
-    let rewrites_comments = config.wrap_comments()
-        || config.normalize_comments()
-        || config.normalize_doc_attributes()
-        || config.format_code_in_doc_comments();
-    if a.comments != b.comments && !rewrites_comments {
+    if a.comments != b.comments {
         return Err(Change::Comments);
     }
     Ok(())
@@ -92,13 +93,17 @@ fn first_import(a: &Code<'_>, b: &Code<'_>) -> usize {
     index.map_or(0, |i| a.at[i] as usize)
 }
 
-/// Weaker, for options that move code: every word is still there.
+/// Weaker, for options that move code or change comments: every name and literal is still there.
 fn same_words_in_any_order(a: &Code<'_>, b: &Code<'_>) -> Result<(), Change> {
     let count = |code: &Code<'_>| {
         let mut words: Vec<_> = code
             .words
             .iter()
-            .filter(|w| !matches!(w, Punct(_)))
+            .filter(|w| match w {
+                Punct(_) | Word::Doc(_) => false,
+                // `#[doc = ".."]` can become a comment.
+                Text(t) => !t.starts_with("doc") && !t.starts_with('"') && t != "_" && t != "in",
+            })
             .map(hash)
             .collect();
         words.sort_unstable();
@@ -129,7 +134,7 @@ fn comment_content(text: &str) -> u64 {
 }
 
 impl<'a> Code<'a> {
-    fn new(tokens: &'a TokenBuf) -> Code<'a> {
+    fn new(tokens: &'a TokenBuf, merges_imports: bool) -> Code<'a> {
         let mut code = Code {
             words: Vec::with_capacity(tokens.tokens.len() * 5 / 4),
             at: Vec::with_capacity(tokens.tokens.len() * 5 / 4),
@@ -149,6 +154,12 @@ impl<'a> Code<'a> {
 
         code.find_closing();
         code.take_sorted_items(tokens.edition);
+        if merges_imports {
+            // `a` can become `a::{self, b}`.
+            for item in &mut code.sorted {
+                *item = item.replace("::self", "");
+            }
+        }
         code.sorted.sort_unstable();
         code.sorted.dedup();
         code.find_closing();
@@ -161,6 +172,22 @@ impl<'a> Code<'a> {
             TokenKind::DocComment(_, AttrStyle::Outer) => Word::Doc(comment_content(text)),
             TokenKind::DocComment(_, AttrStyle::Inner) => {
                 Text(format!("doc {}", comment_content(text)).into())
+            }
+            // `x.0.1`, which can also be written `x.0 .1`.
+            TokenKind::Literal(_)
+                if text.contains('.')
+                    && text.bytes().all(|b| b == b'.' || b.is_ascii_digit())
+                    && self.ends_with_field_access() =>
+            {
+                for (i, field) in text.split('.').enumerate() {
+                    if i > 0 {
+                        self.words.push(Punct(b'.'));
+                        self.at.push(span.lo().0);
+                    }
+                    self.words.push(Text(field.into()));
+                    self.at.push(span.lo().0);
+                }
+                return;
             }
             TokenKind::Ident(..) | TokenKind::Lifetime(..) | TokenKind::Literal(_) => {
                 Text(text.into())
@@ -175,6 +202,10 @@ impl<'a> Code<'a> {
         };
         self.words.push(word);
         self.at.push(span.lo().0);
+    }
+
+    fn ends_with_field_access(&self) -> bool {
+        matches!(self.words[..], [.., ref before, Punct(b'.')] if *before != Punct(b'.'))
     }
 
     /// The comments between two tokens.
@@ -233,6 +264,8 @@ impl<'a> Code<'a> {
                     self.at.truncate(start);
                     let kind = &text;
                     let items = items.into_iter();
+                    // `use a::{};` and `use self;` are left out of the output.
+                    let items = items.filter(|item| !item.ends_with("{}") && item != "self");
                     self.sorted
                         .extend(items.map(|item| format!("{prefix} {kind} {item}")));
                     i = end;
@@ -507,11 +540,10 @@ impl Comparison<'_, '_> {
         let config = self.config;
         match (a, b) {
             (Text(a), Text(b)) if a.starts_with(|c: char| c.is_ascii_digit()) => {
-                let zeros = |s: &str| s.replace('_', "").replace(".0", "").replace('.', "");
                 let changes_zeros =
                     config.float_literal_trailing_zero() != FloatLiteralTrailingZero::Preserve;
                 let changes_case = config.hex_literal_case() != HexLiteralCase::Preserve;
-                (changes_case && a.eq_ignore_ascii_case(b)) || (changes_zeros && zeros(a) == zeros(b))
+                (changes_case && a.eq_ignore_ascii_case(b)) || (changes_zeros && without_zeros(a) == without_zeros(b))
             }
             (Text(a), Text(b)) if config.format_strings() && a.starts_with('"') => {
                 let content = |s: &str| {
@@ -519,6 +551,15 @@ impl Comparison<'_, '_> {
                     s.chars().filter(is_content).collect::<String>()
                 };
                 content(a) == content(b)
+            }
+            // The indentation after a `\` at the end of a line is no part of the string.
+            (Text(a), Text(b)) if a.contains("\\\n") && a.ends_with('"') => {
+                let joined = |s: &str| {
+                    let mut lines = s.split("\\\n");
+                    let first = lines.next().unwrap_or("").to_string();
+                    lines.fold(first, |text, line| text + "\\\n" + line.trim_start())
+                };
+                !a[..a.find('"').unwrap_or(0)].contains('r') && joined(a) == joined(b)
             }
             _ => false,
         }
@@ -541,6 +582,13 @@ impl Comparison<'_, '_> {
             Punct(b'|') => starts_pattern(prev).then_some(1),
             Punct(b'+') => (ends_list(next)).then_some(1),
             Punct(b'<') if next == Some(&Punct(b'>')) => Some(2),
+            Text(t) if t == "for" && matches!(words.get(i + 1..i + 3)?, [Punct(b'<'), Punct(b'>')]) => {
+                Some(3)
+            }
+            // `<T:>`
+            Punct(b':') if matches!(next, Some(Punct(b'>' | b','))) => Some(1),
+            // `pub(in ::path)`
+            Punct(b':') if is_text(prev, "in") && next == Some(&Punct(b':')) => Some(2),
             // `Vec::<T>` in a type.
             Punct(b':')
                 if next == Some(&Punct(b':'))
@@ -563,6 +611,24 @@ impl Comparison<'_, '_> {
                 let dropped = [arrow, arrow + 1, self.a.closing[i]];
                 let dropped = dropped.into_iter().chain(semicolon);
                 self.in_a.extend(dropped.map(|i| (i, Closing::Dropped)));
+                Some(1)
+            }
+            // `{ { x } }` as a body.
+            Punct(b'{')
+                if prev == Some(&Punct(b'{')) && self.a.closing[i] + 1 == self.a.closing[i - 1] =>
+            {
+                self.in_a.insert(self.a.closing[i], Closing::Dropped);
+                Some(1)
+            }
+            // `=> (..)` in `macro_rules!`.
+            Punct(b'(' | b'[')
+                if self.b.words.get(j) == Some(&Punct(b'{'))
+                    && i > 1
+                    && prev == Some(&Punct(b'>'))
+                    && words[i - 2] == Punct(b'=') =>
+            {
+                self.in_a.insert(self.a.closing[i], Closing::Becomes(b'}'));
+                self.in_b.insert(j, Closing::Dropped);
                 Some(1)
             }
             Punct(b'(') if prev == Some(&Punct(b'(')) => {
@@ -610,7 +676,9 @@ impl Comparison<'_, '_> {
         match words.get(j) {
             Some(Punct(b',')) => {
                 let after_dropped_block = i > 0 && self.in_a.contains_key(&(i - 1));
-                ends_list(next) || after_dropped_block
+                let after_block = self.config.match_block_trailing_comma()
+                    && prev == Some(&Punct(b'}'));
+                ends_list(next) || after_dropped_block || after_block
             }
             Some(Punct(b';')) => {
                 matches!(next, None | Some(Punct(b'}'))) || matches!(prev, Some(Punct(b')' | b']')))
@@ -639,6 +707,19 @@ impl Comparison<'_, '_> {
             Some(Text(t)) if t == "\"C\"" => matches!(prev, Some(Text(t)) if t == "extern"),
             _ => false,
         }
+    }
+}
+
+/// A number without zeros after the point and before the exponent or suffix.
+fn without_zeros(number: &str) -> String {
+    let Some((integer, rest)) = number.split_once('.') else {
+        return number.to_string();
+    };
+    let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit() || c == '_').len();
+    let (fraction, suffix) = rest.split_at(digits);
+    match fraction.trim_end_matches(['0', '_']) {
+        "" => format!("{integer}{suffix}"),
+        fraction => format!("{integer}.{fraction}{suffix}"),
     }
 }
 

@@ -784,9 +784,7 @@ impl<'a> CommentRewrite<'a> {
                             .doc_comment_code_block_small_heuristics()
                             .to_heuristics()
                         {
-                            config
-                                .set()
-                                .use_small_heuristics(comment_use_small_heuristics);
+                            config.set_heuristics(comment_use_small_heuristics);
                         }
                         if let Some(s) =
                             crate::formatting::format_code_block(&self.code_block_buffer, &config, false)

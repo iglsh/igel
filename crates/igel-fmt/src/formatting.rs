@@ -157,6 +157,12 @@ impl std::error::Error for FormatError {}
 
 /// Formats the text of a file.
 pub fn format_text(text: &str, config: &Config) -> Result<Formatted, FormatError> {
+    if config.disable_all_formatting() {
+        return Ok(Formatted {
+            text: text.to_string(),
+            warnings: Vec::new(),
+        });
+    }
     let file = parse_text(text, config)?;
     let mut skip = SkipContext::default();
     skip.update_with_attrs(&file.krate.attrs);

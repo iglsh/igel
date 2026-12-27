@@ -22,22 +22,22 @@ fn try_parse<T>(parser: &mut Parser, parse: fn(&mut Parser) -> PResult<T>) -> Op
 fn parse_macro_arg(context: &RewriteContext<'_>, parser: &mut Parser) -> Option<MacroArg> {
     let edition = context.config.edition();
     let token = parser.token;
-    let is_doc = matches!(token.kind, TokenKind::DocComment(..));
+    // As in rustfmt 1.9, no expression, type or pattern starts with a doc comment.
 
     let may_begin_expr = |t: &Token| {
         (t.can_begin_expr(edition) || t.is_keyword(kw::Underscore)) && !t.is_keyword(kw::Let)
     };
-    if (is_doc || may_begin_expr(&token))
+    if may_begin_expr(&token)
         && let Some(expr) = try_parse(parser, Parser::parse_expr)
     {
         return Some(MacroArg::Expr(expr));
     }
-    if (is_doc || token.can_begin_type(edition))
+    if token.can_begin_type(edition)
         && let Some(ty) = try_parse(parser, Parser::parse_ty)
     {
         return Some(MacroArg::Ty(ty));
     }
-    if (is_doc || token.can_begin_pattern())
+    if token.can_begin_pattern()
         && let Some(pat) = try_parse(parser, Parser::parse_pat_no_top_alt)
     {
         return Some(MacroArg::Pat(Box::new(pat)));

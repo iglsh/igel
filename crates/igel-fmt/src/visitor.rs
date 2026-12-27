@@ -12,7 +12,7 @@ use crate::comment::{
 };
 use crate::config::{BraceStyle, Config, StyleEdition};
 use crate::items::{
-    FnBraceStyle, FnSig, ItemVisitorKind, StaticParts, StructParts, format_impl, format_trait,
+    FnBraceStyle, FnSig, StaticParts, StructParts, format_impl, format_trait,
     format_trait_alias, is_mod_decl, is_use_item, rewrite_extern_crate, rewrite_type_alias,
 };
 use crate::macros::{MacroPosition, macro_style, rewrite_macro, rewrite_macro_def};
@@ -517,8 +517,7 @@ impl<'b, 'a: 'b> FmtVisitor<'a> {
                     }
                 }
                 ast::ItemKind::TyAlias(ref ty_alias) => {
-                    use ItemVisitorKind::Item;
-                    self.visit_ty_alias_kind(ty_alias, &item.vis, Item, item.span);
+                    self.visit_ty_alias_kind(ty_alias, &item.vis, item.span);
                 }
                 ast::ItemKind::MacroDef(ident, ref def) => {
                     let rewrite = rewrite_macro_def(
@@ -547,7 +546,6 @@ impl<'b, 'a: 'b> FmtVisitor<'a> {
         &mut self,
         ty_kind: &ast::TyAlias,
         vis: &ast::Visibility,
-        visitor_kind: ItemVisitorKind,
         span: Span,
     ) {
         let rewrite = rewrite_type_alias(
@@ -555,15 +553,13 @@ impl<'b, 'a: 'b> FmtVisitor<'a> {
             vis,
             &self.get_context(),
             self.block_indent,
-            visitor_kind,
             span,
         )
         .ok();
         self.push_rewrite(span, rewrite);
     }
 
-    fn visit_assoc_item(&mut self, ai: &ast::AssocItem, visitor_kind: ItemVisitorKind) {
-        use ItemVisitorKind::*;
+    pub(crate) fn visit_assoc_item(&mut self, ai: &ast::AssocItem) {
         let skip_span = ai.span;
 
         if self.visit_attrs(&ai.attrs, ast::AttrStyle::Outer) {
@@ -571,15 +567,11 @@ impl<'b, 'a: 'b> FmtVisitor<'a> {
             return;
         }
 
-        // TODO(calebcartwright): consider enabling box_patterns feature gate
-        match (&ai.kind, &visitor_kind) {
-            (ast::AssocItemKind::Const(c), AssocTraitItem) => {
-                self.visit_static(&StaticParts::from_trait_item(ai, c.ident))
+        match &ai.kind {
+            ast::AssocItemKind::Const(c) => {
+                self.visit_static(&StaticParts::from_assoc_item(ai, c.ident))
             }
-            (ast::AssocItemKind::Const(c), _) => {
-                self.visit_static(&StaticParts::from_impl_item(ai, c.ident))
-            }
-            (ast::AssocItemKind::Fn(fn_kind), _) => {
+            ast::AssocItemKind::Fn(fn_kind) => {
                 let ast::Fn {
                     defaultness,
                     ref sig,
@@ -606,26 +598,18 @@ impl<'b, 'a: 'b> FmtVisitor<'a> {
                     self.push_rewrite(ai.span, rewrite);
                 }
             }
-            (ast::AssocItemKind::Type(ty_alias), _) => {
-                self.visit_ty_alias_kind(ty_alias, &ai.vis, visitor_kind, ai.span);
+            ast::AssocItemKind::Type(ty_alias) => {
+                self.visit_ty_alias_kind(ty_alias, &ai.vis, ai.span);
             }
-            (ast::AssocItemKind::MacCall(mac), _) => {
+            ast::AssocItemKind::MacCall(mac) => {
                 self.visit_mac(mac, MacroPosition::Item);
             }
-            (ast::AssocItemKind::Delegation, _) => {
+            ast::AssocItemKind::Delegation => {
                 // TODO(ytmimi) #![feature(fn_delegation)]
                 // add formatting for `AssocItemKind::Delegation` and `AssocItemKind::DelegationMac`
                 self.push_rewrite(ai.span, None);
             }
         }
-    }
-
-    pub(crate) fn visit_trait_item(&mut self, ti: &ast::AssocItem) {
-        self.visit_assoc_item(ti, ItemVisitorKind::AssocTraitItem);
-    }
-
-    pub(crate) fn visit_impl_item(&mut self, ii: &ast::AssocItem) {
-        self.visit_assoc_item(ii, ItemVisitorKind::AssocImplItem);
     }
 
     fn visit_mac(&mut self, mac: &ast::MacCall, pos: MacroPosition) {
