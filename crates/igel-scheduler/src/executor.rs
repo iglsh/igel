@@ -464,7 +464,7 @@ impl BuildExecutor {
                 toolchain::global().supports_urc_native_batch()
             );
         }
-        let batch = (together
+        let mut batch = (together
             && !std::env::var("IGEL_URC_BATCH").is_ok_and(|value| value == "0")
             && self.sandbox.is_none()
             && if native_batch {
@@ -678,6 +678,17 @@ impl BuildExecutor {
                 });
                 artifact_paths.insert(id, linked);
             }
+        }
+
+        // A crate that's alone gets compiled on top of what the compiler remembers of its
+        // dependencies, which a batch reads again.
+        let is_pending = |id: &&NodeId| {
+            !completed.contains(id) && crate::urc_batch::eligible(&graph.node(**id).unit)
+        };
+        if topo.iter().filter(is_pending).count() == 1
+            && let Some(batch) = batch.take()
+        {
+            batch.discard();
         }
 
         // 3. Critical-path priorities over the remaining work (measured times, else size estimates).
