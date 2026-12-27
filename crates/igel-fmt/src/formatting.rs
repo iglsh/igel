@@ -241,7 +241,7 @@ fn format_once(
     let mut kept = Vec::new();
     let mut rounds = 0;
     loop {
-        STEPS_LEFT.set(500_000 + 20 * text.len());
+        STEPS_LEFT.set(2_000_000 + 50 * text.len());
         let (layout, change) = catch_quietly(|| {
             let layout = lay_out(&file, config, skip, false);
             let change = if *layout.text == *source {
