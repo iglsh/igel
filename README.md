@@ -75,7 +75,7 @@ igel-bench run --project path/to/your/project
 
 ### Everything in a Single Binary
 
-No need to juggle a dozen external Cargo plugins. Igel includes built-in commands for cross-compilation (`igl cross`, `igl build --cross <target>`: direct native builds with target SDKs), `outdated`, `upgrade`, `unused`, `watch`, single-file `script` runners with embedded dependencies, `explain` (root-cause cache invalidation analysis), `doctor` (diagnostic recommendations), interactive timelines, dependency graphs, `install`, `publish`, and `vendor`.
+No need to juggle a dozen external Cargo plugins. Igel includes a Rust formatter with rustfmt's style (`igl fmt`, no rustfmt needed) and built-in commands for cross-compilation (`igl cross`, `igl build --cross <target>`: direct native builds with target SDKs), `outdated`, `upgrade`, `unused`, `watch`, single-file `script` runners with embedded dependencies, `explain` (root-cause cache invalidation analysis), `doctor` (diagnostic recommendations), interactive timelines, dependency graphs, `install`, `publish`, and `vendor`.
 
 ## Installation
 
