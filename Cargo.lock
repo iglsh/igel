@@ -2257,6 +2257,7 @@ dependencies = [
  "urc-hir",
  "urc-mir",
  "urc-span",
+ "urc-syntax",
  "urc-ty",
 ]
 
@@ -2305,7 +2306,9 @@ dependencies = [
 name = "urc-syntax"
 version = "0.1.1"
 dependencies = [
+ "jobserver",
  "memchr",
+ "rayon",
  "unicode-ident",
  "unicode-normalization",
  "urc-span",
