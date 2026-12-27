@@ -2352,6 +2352,118 @@ fn fmt_check_after_the_separator_works_as_in_ci() {
     p.ok(&["fmt", "--all", "--", "--check"]);
 }
 
+const UGLY: &str = "fn  f( ){let x=1;}\n";
+const NICE: &str = "fn f() {\n    let x = 1;\n}\n";
+
+#[test]
+fn fmt_follows_modules_of_all_targets_and_selects_packages() {
+    let p = Project::new();
+    p.write("Cargo.toml", "[workspace]\nmembers = [\"a\", \"b\"]\nresolver = \"2\"\n");
+    for name in ["a", "b"] {
+        let manifest = LIB_MANIFEST.replace("demo", name);
+        p.write(&format!("{name}/Cargo.toml"), &manifest);
+        p.write(
+            &format!("{name}/src/lib.rs"),
+            "mod inner;\n#[path = \"odd.rs\"]\nmod other;\n",
+        );
+        for file in ["src/inner.rs", "src/odd.rs", "tests/t.rs", "build.rs"] {
+            p.write(&format!("{name}/{file}"), UGLY);
+        }
+    }
+    p.ok(&["fmt", "-p", "a"]);
+    for file in ["src/inner.rs", "src/odd.rs", "tests/t.rs", "build.rs"] {
+        assert_eq!(p.read(&format!("a/{file}")), NICE, "{file}");
+        assert_eq!(p.read(&format!("b/{file}")), UGLY, "{file}");
+    }
+    let out = p.ok(&["fmt"]);
+    assert!(out.contains("formatted 4 of 10 files"), "{out}");
+    assert_eq!(p.read("b/src/odd.rs"), NICE);
+}
+
+#[test]
+fn fmt_check_shows_a_diff_and_fails() {
+    let p = lib_project();
+    p.write("src/lib.rs", UGLY);
+    let out = p.igl(&["fmt", "--check"]);
+    let shown = text(&out);
+    assert!(!out.status.success(), "{shown}");
+    assert!(shown.contains("Diff in src/lib.rs:1:"), "{shown}");
+    assert!(shown.contains("-fn  f( ){let x=1;}\n+fn f() {\n+    let x = 1;"), "{shown}");
+    assert_eq!(p.read("src/lib.rs"), UGLY);
+    p.ok(&["fmt", "src/lib.rs"]);
+    assert_eq!(p.read("src/lib.rs"), NICE);
+    p.ok(&["fmt", "--check"]);
+}
+
+#[test]
+fn fmt_formats_stdin_with_the_edition_and_options_of_its_path() {
+    use std::io::Write;
+    let p = lib_project();
+    p.write("src/rustfmt.toml", "tab_spaces = 2\n");
+    let run = |args: &[&str], input: &str| {
+        let mut child = igel_command()
+            .args(args)
+            .current_dir(p.path())
+            .env("IGEL_HOME", p.home())
+            .env("NO_COLOR", "1")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let out = run(&["fmt", "-"], UGLY);
+    assert_eq!(String::from_utf8_lossy(&out.stdout), NICE, "{}", text(&out));
+    let out = run(&["fmt", "-", "--stdin-filepath", "src/new.rs"], UGLY);
+    let expected = NICE.replace("    ", "  ");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), expected, "{}", text(&out));
+    assert!(!run(&["fmt", "-", "--check"], UGLY).status.success());
+    assert!(run(&["fmt", "-", "--check"], NICE).status.success());
+
+    // `gen` is a name until 2024.
+    let source = "fn gen() {}\n";
+    assert!(run(&["fmt", "-"], source).status.success());
+    let out = run(&["fmt", "-", "--edition", "2024"], source);
+    assert!(!out.status.success() && out.stdout.is_empty(), "{}", text(&out));
+    assert!(text(&out).contains("<stdin>:1:4"), "{}", text(&out));
+}
+
+#[test]
+fn fmt_leaves_what_it_cannot_format_and_says_so() {
+    let p = lib_project();
+    p.write("src/lib.rs", "mod a;\nmod broken;\n");
+    p.write("src/a.rs", "fn  a( ){}\nenum E { pub  A }\n");
+    p.write("src/broken.rs", "fn  f( {\n");
+    p.write("rustfmt.toml", "wrap_comments = true\n");
+    let out = p.igl(&["fmt"]);
+    let shown = text(&out);
+    assert!(!out.status.success(), "{shown}");
+    assert!(shown.contains("wrap_comments"), "{shown}");
+    assert!(shown.contains("src/a.rs:2: left as it is"), "{shown}");
+    assert!(shown.contains("src/broken.rs:1:8"), "{shown}");
+    assert_eq!(p.read("src/a.rs"), "fn a() {}\nenum E { pub  A }\n");
+    assert_eq!(p.read("src/broken.rs"), "fn  f( {\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn fmt_runs_rustfmt_only_when_asked() {
+    use std::os::unix::fs::PermissionsExt;
+    let p = lib_project();
+    p.write("src/lib.rs", NICE);
+    p.write("rustfmt", "#!/bin/sh\necho \"rustfmt got $*\"\n");
+    let path = p.path().join("rustfmt");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let run = |args: &[&str]| text(&igel_with_env(&p, args, &[("RUSTFMT", path.as_os_str())]));
+    assert!(!run(&["fmt"]).contains("rustfmt got"));
+    let out = run(&["fmt", "--rustfmt", "--check"]);
+    assert!(out.contains("rustfmt got --edition 2021 --check"), "{out}");
+    let out = run(&["fmt", "--", "--config", "max_width=80"]);
+    assert!(out.contains("rustfmt got --edition 2021 --config max_width=80"), "{out}");
+}
+
 #[test]
 fn install_from_a_registry_lists_upgrades_and_uninstalls_like_cargo() {
     let reg = tempfile::tempdir().unwrap();

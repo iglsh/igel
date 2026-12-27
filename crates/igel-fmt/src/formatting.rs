@@ -201,8 +201,37 @@ pub(crate) fn parse_text(text: &str, config: &Config) -> Result<ParsedFile, Form
 /// Layouts of a file, each with more items left as they are, before giving up on it.
 const MAX_ROUNDS: usize = 20;
 
-/// Formats a file that was parsed from `text`.
+/// Layouts of a file, each of the one before, until nothing changes any more.
+const MAX_PASSES: usize = 5;
+
+/// Formats a file that was parsed from `text`. The result stays the same when it is formatted
+/// again: a few layouts depend on where line breaks were, so changed text goes through once more.
 pub(crate) fn format_parsed(
+    text: &str,
+    file: ParsedFile,
+    config: &Config,
+    skip: &SkipContext,
+) -> Result<Formatted, FormatError> {
+    let mut formatted = format_once(text, file, config, skip)?;
+    if formatted.text == text {
+        return Ok(formatted);
+    }
+    for _ in 1..MAX_PASSES {
+        let invalid = |_| FormatError::Altered {
+            line: None,
+            what: "result in invalid code",
+        };
+        let file = parse_text(&formatted.text, config).map_err(invalid)?;
+        let again = format_once(&formatted.text, file, config, skip)?;
+        if again.text == formatted.text {
+            break;
+        }
+        formatted.text = again.text;
+    }
+    Ok(formatted)
+}
+
+fn format_once(
     text: &str,
     mut file: ParsedFile,
     config: &Config,
@@ -212,7 +241,7 @@ pub(crate) fn format_parsed(
     let mut kept = Vec::new();
     let mut rounds = 0;
     loop {
-        STEPS_LEFT.set(1_000_000 + 200 * text.len());
+        STEPS_LEFT.set(500_000 + 20 * text.len());
         let (layout, change) = catch_quietly(|| {
             let layout = lay_out(&file, config, skip, false);
             let change = if *layout.text == *source {

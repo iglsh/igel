@@ -417,7 +417,14 @@ pub(crate) fn rewrite_macro_def(
     vis: &ast::Visibility,
     span: Span,
 ) -> RewriteResult {
-    let snippet = Ok(remove_trailing_white_spaces(context.snippet(span)));
+    let snippet = remove_trailing_white_spaces(context.snippet(span));
+    // The body of the macro around this one is indented as a whole. Lines that already have that
+    // indentation would move to the right every time.
+    let snippet = Ok(if context.is_macro_def {
+        trim_left_preserve_layout(&snippet, indent, context.config).unwrap_or(snippet)
+    } else {
+        snippet
+    });
     if snippet.as_ref().map_or(true, |s| s.ends_with(';')) {
         return snippet;
     }
