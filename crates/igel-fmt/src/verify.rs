@@ -8,15 +8,16 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::rc::Rc;
+
+use memchr::memchr;
 
 use crate::config::{Config, FloatLiteralTrailingZero, HexLiteralCase, ImportGranularity};
+use crate::syntax::SyntaxError;
 use crate::syntax::ast::AttrStyle;
-use crate::syntax::lexer::{lex, lex_until_error};
 use crate::syntax::span::Span;
 use crate::syntax::stream::TokenBuf;
 use crate::syntax::symbol::Edition;
-use crate::syntax::token::TokenKind;
+use crate::syntax::token::{Token, TokenKind};
 
 #[derive(Debug, PartialEq)]
 pub(crate) enum Change {
@@ -52,13 +53,19 @@ struct Code<'a> {
     comments: Vec<(u64, u32)>,
 }
 
-pub(crate) fn verify(before: &Rc<str>, after: &str, config: &Config) -> Result<(), Change> {
-    let edition = config.edition();
-    let a = lex(before.clone(), edition).map_err(|_| Change::Unreadable)?;
-    let (b, error) = lex_until_error(after.into(), edition);
+/// Compares the tokens of the input with those of the output, which end where it is no Rust.
+pub(crate) fn verify(
+    a: &TokenBuf,
+    b: &TokenBuf,
+    error: Option<&SyntaxError>,
+    config: &Config,
+) -> Result<(), Change> {
+    if error.is_none() && is_same_in_order(a, b) {
+        return Ok(());
+    }
     let merges_imports = config.imports_granularity() != ImportGranularity::Preserve;
-    let a = Code::new(&a, merges_imports);
-    let b = Code::new(&b, merges_imports);
+    let a = Code::new(a, merges_imports);
+    let b = Code::new(b, merges_imports);
     let rewrites_comments = config.wrap_comments()
         || config.normalize_comments()
         || config.normalize_doc_attributes()
@@ -86,6 +93,82 @@ pub(crate) fn verify(before: &Rc<str>, after: &str, config: &Config) -> Result<(
     } else {
         Err(Change::Comments(lost))
     }
+}
+
+/// A quick answer for the usual changes: only whitespace, and commas at the end of lists.
+fn is_same_in_order(a: &TokenBuf, b: &TokenBuf) -> bool {
+    let is_closed_by = |tokens: &TokenBuf, i: usize| {
+        let next = tokens.tokens.get(i + 1);
+        tokens.tokens[i].kind == TokenKind::Comma
+            && next.is_some_and(|next| next.kind.close_delim().is_some())
+    };
+    let is_same = |a_token: Token, b_token: Token| {
+        let is_same_text = || a.text(a_token.span) == b.text(b_token.span);
+        a_token.kind == b_token.kind
+            && match a_token.kind {
+                TokenKind::Literal(_) => is_same_text(),
+                TokenKind::DocComment(..) => {
+                    let content = |code: &TokenBuf, token: Token| comment_content(code.text(token.span));
+                    is_same_text() || content(a, a_token) == content(b, b_token)
+                }
+                _ => true,
+            }
+    };
+    let (mut i, mut j) = (0, 0);
+    while i < a.tokens.len() && j < b.tokens.len() {
+        if is_same(a.tokens[i], b.tokens[j]) {
+            i += 1;
+            j += 1;
+        } else if is_closed_by(a, i) {
+            i += 1;
+        } else if is_closed_by(b, j) {
+            j += 1;
+        } else {
+            return false;
+        }
+    }
+    if i < a.tokens.len() || j < b.tokens.len() {
+        return false;
+    }
+    let mut b_comments = comments(b);
+    comments(a).all(|(comment, _)| {
+        b_comments.next().is_some_and(|(other, _)| {
+            comment == other || comment_content(comment) == comment_content(other)
+        })
+    }) && b_comments.next().is_none()
+}
+
+/// The comments between the tokens, and where they are.
+fn comments(tokens: &TokenBuf) -> impl Iterator<Item = (&str, usize)> {
+    let mut end = 0;
+    let gaps = tokens.tokens.iter().map(move |token| {
+        let start = end;
+        let is_last = token.kind == TokenKind::Eof;
+        let lo = if is_last {
+            tokens.src.len()
+        } else {
+            token.span.lo().to_usize().max(start)
+        };
+        end = token.span.hi().to_usize().max(start);
+        (start, lo)
+    });
+    gaps.filter(|(start, end)| end - start > 1)
+        .flat_map(|(start, end)| comments_between(&tokens.src[..end], start))
+}
+
+/// The comments from `start` to the end of `text`.
+fn comments_between(text: &str, mut start: usize) -> impl Iterator<Item = (&str, usize)> {
+    std::iter::from_fn(move || {
+        let at = start + memchr(b'/', &text.as_bytes()[start..])?;
+        let rest = &text[at..];
+        let len = if rest.starts_with("//") {
+            memchr(b'\n', rest.as_bytes()).unwrap_or(rest.len())
+        } else {
+            block_comment_len(rest)
+        };
+        start = at + len;
+        Some((&rest[..len], at))
+    })
 }
 
 /// Where those of `a` are that `b` has not, or not as often. Both are sorted.
@@ -157,14 +240,11 @@ impl<'a> Code<'a> {
             sorted: Vec::new(),
             comments: Vec::new(),
         };
-        let mut end = 0;
         for token in &tokens.tokens {
-            let lo = token.span.lo().to_usize().max(end);
-            code.add_comments(&tokens.src[..lo], end);
-            end = token.span.hi().to_usize().max(end);
             code.add_token(token.kind, tokens.text(token.span), token.span);
         }
-        code.add_comments(&tokens.src, end);
+        let contents = comments(tokens).map(|(text, at)| (comment_content(text), at as u32));
+        code.comments.extend(contents);
         code.comments.sort_unstable();
 
         code.find_closing();
@@ -223,22 +303,6 @@ impl<'a> Code<'a> {
 
     fn ends_with_field_access(&self) -> bool {
         matches!(self.words[..], [.., ref before, Punct(b'.')] if *before != Punct(b'.'))
-    }
-
-    /// The comments from `start` to the end of `text`.
-    fn add_comments(&mut self, text: &str, mut start: usize) {
-        while let Some(offset) = text[start..].find('/') {
-            start += offset;
-            let rest = &text[start..];
-            let len = if rest.starts_with("//") {
-                rest.find('\n').unwrap_or(rest.len())
-            } else {
-                block_comment_len(rest)
-            };
-            let content = comment_content(&rest[..len]);
-            self.comments.push((content, start as u32));
-            start += len;
-        }
     }
 
     fn find_closing(&mut self) {

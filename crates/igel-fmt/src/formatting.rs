@@ -15,9 +15,10 @@ use crate::skip::SkipContext;
 use crate::source_map::SnippetProvider;
 use crate::syntax::SyntaxError;
 use crate::syntax::ast;
-use crate::syntax::lexer::lex;
+use crate::syntax::lexer::{lex, lex_until_error};
 use crate::syntax::parser::Parser;
 use crate::syntax::span::{BytePos, Span};
+use crate::syntax::stream::TokenBuf;
 use crate::utils::{contains_skip, indent_next_line};
 use crate::verify::{Change, verify};
 use crate::visitor::FmtVisitor;
@@ -93,14 +94,19 @@ impl FormatReport {
 pub(crate) struct ParsedFile {
     pub(crate) source: SnippetProvider,
     pub(crate) krate: ast::Crate,
+    tokens: Rc<TokenBuf>,
 }
 
 impl ParsedFile {
     pub(crate) fn new(text: Rc<str>, config: &Config) -> Result<ParsedFile, SyntaxError> {
-        let tokens = Rc::new(lex(text.clone(), config.edition())?);
+        ParsedFile::of_tokens(Rc::new(lex(text, config.edition())?))
+    }
+
+    fn of_tokens(tokens: Rc<TokenBuf>) -> Result<ParsedFile, SyntaxError> {
         Ok(ParsedFile {
-            krate: Parser::new(tokens).parse_crate()?,
-            source: SnippetProvider::new(text),
+            krate: Parser::new(tokens.clone()).parse_crate()?,
+            source: SnippetProvider::new(tokens.src.clone()),
+            tokens,
         })
     }
 }
@@ -242,48 +248,54 @@ pub(crate) fn format_parsed(
     skip: &SkipContext,
 ) -> Result<Formatted, FormatError> {
     let layouts = Rc::default();
-    let mut formatted = format_once(text, file, config, skip, &layouts)?;
+    let (mut formatted, mut tokens) = format_once(text, file, config, skip, &layouts)?;
     if formatted.text == text {
         return Ok(formatted);
     }
     for _ in 1..MAX_PASSES {
-        let invalid = |_| FormatError::Altered {
+        let invalid = |()| FormatError::Altered {
             line: None,
             what: "result in invalid code",
         };
-        let file = parse_text(&formatted.text, config).map_err(invalid)?;
-        let again = format_once(&formatted.text, file, config, skip, &layouts)?;
+        let known = tokens.filter(|tokens| *tokens.src == *formatted.text);
+        let file = match known {
+            Some(tokens) => ParsedFile::of_tokens(tokens).map_err(|_| invalid(()))?,
+            None => parse_text(&formatted.text, config).map_err(|_| invalid(()))?,
+        };
+        let (again, new_tokens) = format_once(&formatted.text, file, config, skip, &layouts)?;
         if again.text == formatted.text {
             break;
         }
         formatted.text = again.text;
+        tokens = new_tokens;
     }
     Ok(formatted)
 }
 
+/// The tokens are those of the output, if it is not the input.
 fn format_once(
     text: &str,
     mut file: ParsedFile,
     config: &Config,
     skip: &SkipContext,
     layouts: &Rc<Layouts>,
-) -> Result<Formatted, FormatError> {
+) -> Result<(Formatted, Option<Rc<TokenBuf>>), FormatError> {
     let source = file.source.entire_snippet().clone();
     let mut kept = Vec::new();
     let mut rounds = 0;
     loop {
         STEPS_LEFT.set(2_000_000 + 50 * text.len());
-        let (layout, change) = catch_quietly(|| {
+        let (layout, change, tokens) = catch_quietly(|| {
             let layout = lay_out(&file, config, skip, false, layouts);
-            let change = if *layout.text == *source {
-                None
-            } else {
-                verify(&source, &layout.text, config).err()
-            };
-            (layout, change)
+            if *layout.text == *source {
+                return (layout, None, None);
+            }
+            let (tokens, error) = lex_until_error(layout.text.as_str().into(), config.edition());
+            let change = verify(&file.tokens, &tokens, error.as_ref(), config).err();
+            (layout, change, Some(Rc::new(tokens)))
         })
         .map_err(|panic| FormatError::Internal(panic_message(&*panic)))?;
-        let is_unchanged = *layout.text == *source;
+        let is_unchanged = tokens.is_none();
         if let Some(change) = change {
             let (places, what) = match change {
                 Change::Code(at) => (vec![at], "change the code"),
@@ -322,14 +334,15 @@ fn format_once(
         let line = |span: Span| file.source.line_of_byte_pos(span.lo());
         warnings.extend(kept.iter().map(|(span, warning)| (line(*span), *warning)));
         warnings.sort_by_key(|(line, _)| *line);
-        return Ok(Formatted {
+        let formatted = Formatted {
             text: if is_unchanged && config.newline_style() == NewlineStyle::Auto {
                 text.to_string()
             } else {
                 with_newlines(layout.text, text, config.newline_style())
             },
             warnings,
-        });
+        };
+        return Ok((formatted, tokens));
     }
 }
 
