@@ -12,6 +12,7 @@ mod formatting;
 mod header;
 mod imports;
 mod items;
+mod keep;
 mod lists;
 mod macro_args;
 mod macros;

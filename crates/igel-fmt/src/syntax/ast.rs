@@ -1267,6 +1267,8 @@ pub struct Attribute {
 pub enum AttrKind {
     Normal(Box<AttrItem>),
     DocComment(CommentKind),
+    /// Not in the source: the item has to stay as it is.
+    Keep,
 }
 
 #[derive(Clone, Debug)]
@@ -1285,7 +1287,7 @@ impl Attribute {
     pub fn get_normal_item(&self) -> Option<&AttrItem> {
         match &self.kind {
             AttrKind::Normal(item) => Some(item),
-            AttrKind::DocComment(_) => None,
+            AttrKind::DocComment(_) | AttrKind::Keep => None,
         }
     }
 

@@ -6,6 +6,7 @@
 
 use std::io::BufRead;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use igel_fmt::config::{Config, Edition};
 use igel_fmt::format_text;
@@ -16,7 +17,12 @@ fn main() {
     let next = AtomicUsize::new(0);
     let work = || {
         while let Some(line) = lines.get(next.fetch_add(1, Ordering::Relaxed)) {
+            let start = Instant::now();
             format_file(line);
+            let time = start.elapsed();
+            if time > Duration::from_secs(1) {
+                eprintln!("slow: {:.1} s for {line}", time.as_secs_f64());
+            }
         }
     };
     std::thread::scope(|scope| {

@@ -326,7 +326,7 @@ impl Run {
             return Ok(());
         }
 
-        let formatted = format_parsed(&text, &parsed, config, &skip).map_err(FileError::Format)?;
+        let formatted = format_parsed(&text, parsed, config, &skip).map_err(FileError::Format)?;
         report.warnings = formatted
             .warnings
             .iter()

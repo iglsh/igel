@@ -326,7 +326,7 @@ fn is_skip_nested(meta_item: &MetaItemInner) -> bool {
 pub(crate) fn contains_skip(attrs: &[Attribute]) -> bool {
     attrs
         .iter()
-        .any(|a| a.meta().map_or(false, |a| is_skip(&a)))
+        .any(|a| matches!(a.kind, ast::AttrKind::Keep) || a.meta().is_some_and(|a| is_skip(&a)))
 }
 
 #[inline]

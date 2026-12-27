@@ -8,6 +8,7 @@ use std::sync::Once;
 
 use crate::comment::LineClasses;
 use crate::config::{Config, NewlineStyle};
+use crate::keep::keep_item_at;
 use crate::shape::Indent;
 use crate::skip::SkipContext;
 use crate::source_map::SnippetProvider;
@@ -34,14 +35,19 @@ struct Findings {
 pub enum Warning {
     DeprecatedAttr,
     BadAttr,
+    /// An item stays as it is, as its layout would do this.
+    Kept(&'static str),
 }
 
 impl std::fmt::Display for Warning {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Warning::DeprecatedAttr => "`rustfmt_skip` is deprecated; use `rustfmt::skip`",
-            Warning::BadAttr => "invalid attribute",
-        })
+        match self {
+            Warning::DeprecatedAttr => {
+                f.write_str("`rustfmt_skip` is deprecated; use `rustfmt::skip`")
+            }
+            Warning::BadAttr => f.write_str("invalid attribute"),
+            Warning::Kept(what) => write!(f, "left as it is: formatting would {what}"),
+        }
     }
 }
 
@@ -136,7 +142,10 @@ pub enum FormatError {
     /// The layout code failed; the file has to stay as it is.
     Internal(String),
     /// The output would not be the same code, or miss a comment.
-    Altered(String),
+    Altered {
+        line: Option<usize>,
+        what: &'static str,
+    },
 }
 
 impl std::fmt::Display for FormatError {
@@ -148,7 +157,13 @@ impl std::fmt::Display for FormatError {
                 message,
             } => write!(f, "{line}:{column}: {message}"),
             FormatError::Internal(message) => write!(f, "cannot be formatted: {message}"),
-            FormatError::Altered(what) => write!(f, "left as it is: formatting would {what}"),
+            FormatError::Altered { line, what } => {
+                write!(f, "left as it is: formatting would {what}")?;
+                match line {
+                    Some(line) => write!(f, " in line {line}"),
+                    None => Ok(()),
+                }
+            }
         }
     }
 }
@@ -166,7 +181,7 @@ pub fn format_text(text: &str, config: &Config) -> Result<Formatted, FormatError
     let file = parse_text(text, config)?;
     let mut skip = SkipContext::default();
     skip.update_with_attrs(&file.krate.attrs);
-    format_parsed(text, &file, config, &skip)
+    format_parsed(text, file, config, &skip)
 }
 
 pub(crate) fn parse_text(text: &str, config: &Config) -> Result<ParsedFile, FormatError> {
@@ -183,38 +198,59 @@ pub(crate) fn parse_text(text: &str, config: &Config) -> Result<ParsedFile, Form
     })
 }
 
+/// Items to leave as they are before giving up on a file. Each means another layout.
+const MAX_KEPT: usize = 20;
+
 /// Formats a file that was parsed from `text`.
 pub(crate) fn format_parsed(
     text: &str,
-    file: &ParsedFile,
+    mut file: ParsedFile,
     config: &Config,
     skip: &SkipContext,
 ) -> Result<Formatted, FormatError> {
-    STEPS_LEFT.set(1_000_000 + 200 * text.len());
-    let layout = catch_quietly(|| lay_out(file, config, skip, false))
-        .map_err(|panic| FormatError::Internal(panic_message(&*panic)))?;
-    let source = file.source.entire_snippet();
-    let is_unchanged = *layout.text == **source;
-    if !is_unchanged {
-        verify(source, &layout.text, config).map_err(|change| {
-            FormatError::Altered(match change {
-                Change::Code(at) => {
-                    let line = file.source.line_of_byte_pos(BytePos::from_usize(at));
-                    format!("change the code in line {line}")
-                }
-                Change::Comments => "lose or change a comment".into(),
-                Change::Unreadable => "result in invalid code".into(),
-            })
-        })?;
-    }
-    Ok(Formatted {
-        text: if is_unchanged && config.newline_style() == NewlineStyle::Auto {
-            text.to_string()
+    let source = file.source.entire_snippet().clone();
+    let mut kept = Vec::new();
+    loop {
+        STEPS_LEFT.set(1_000_000 + 200 * text.len());
+        let layout = catch_quietly(|| lay_out(&file, config, skip, false))
+            .map_err(|panic| FormatError::Internal(panic_message(&*panic)))?;
+        let is_unchanged = *layout.text == *source;
+        let change = if is_unchanged {
+            None
         } else {
-            with_newlines(layout.text, text, config.newline_style())
-        },
-        warnings: layout.warnings,
-    })
+            verify(&source, &layout.text, config).err()
+        };
+        if let Some(change) = change {
+            let line = |at| file.source.line_of_byte_pos(at);
+            let (at, what) = match change {
+                Change::Code(at) => (Some(BytePos(at)), "change the code"),
+                Change::Comment(at) => (Some(BytePos(at)), "lose or change a comment"),
+                Change::Unreadable => (None, "result in invalid code"),
+            };
+            let item = at
+                .filter(|_| kept.len() < MAX_KEPT)
+                .and_then(|at| keep_item_at(&mut file.krate.items, at));
+            let Some(item) = item else {
+                return Err(FormatError::Altered {
+                    line: at.map(line),
+                    what,
+                });
+            };
+            kept.push((line(item), Warning::Kept(what)));
+            continue;
+        }
+        let mut warnings = layout.warnings;
+        warnings.append(&mut kept);
+        warnings.sort_by_key(|(line, _)| *line);
+        return Ok(Formatted {
+            text: if is_unchanged && config.newline_style() == NewlineStyle::Auto {
+                text.to_string()
+            } else {
+                with_newlines(layout.text, text, config.newline_style())
+            },
+            warnings,
+        });
+    }
 }
 
 /// Without byte order mark and carriage returns at the end of lines.
