@@ -1,46 +1,51 @@
-//! Checks the parser: every file must be readable.
-use igel_fmt::syntax::{lexer, parser::Parser, symbol::Edition};
+//! Formats many files, for `tools/compare.py`.
+//!
+//! Reads lines of `edition <tab> input <tab> output` and writes the formatted text to `output`,
+//! or what is wrong to `output` with `.err` appended.
+
 use std::io::BufRead;
-use std::rc::Rc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use igel_fmt::config::{Config, Edition};
+use igel_fmt::format_text;
+
 fn main() {
-    let lines: Vec<String> = std::io::stdin()
-        .lock()
-        .lines()
-        .map(Result::unwrap)
-        .collect();
-    std::thread::Builder::new()
-        .stack_size(256 << 20)
-        .spawn(move || {
-            for l in lines {
-                let f: Vec<&str> = l.split('\t').collect();
-                let ed = match f[0] {
-                    "2015" => Edition::Edition2015,
-                    "2018" => Edition::Edition2018,
-                    "2021" => Edition::Edition2021,
-                    _ => Edition::Edition2024,
-                };
-                let Ok(src) = std::fs::read_to_string(f[1]) else {
-                    std::fs::write(format!("{}.err", f[2]), "utf8").unwrap();
-                    continue;
-                };
-                let src = src.trim_start_matches('\u{feff}').replace("\r\n", "\n");
-                let r = lexer::lex(Rc::from(src.as_str()), ed)
-                    .and_then(|b| Parser::new(Rc::new(b)).parse_crate());
-                match r {
-                    Ok(_) => std::fs::write(f[2], "").unwrap(),
-                    Err(e) => {
-                        let line = src.as_bytes()[..e.span.lo().to_usize().min(src.len())]
-                            .iter()
-                            .filter(|b| **b == b'\n')
-                            .count()
-                            + 1;
-                        std::fs::write(format!("{}.err", f[2]), format!("{line}: {}", e.message))
-                            .unwrap()
-                    }
-                }
-            }
-        })
-        .unwrap()
-        .join()
-        .unwrap();
+    let threads = std::env::args().nth(1).map_or(1, |n| n.parse().unwrap());
+    if std::env::var_os("SHOW_PANICS").is_none() {
+        std::panic::set_hook(Box::new(|_| ()));
+    }
+    let lines: Vec<String> = std::io::stdin().lock().lines().map_while(Result::ok).collect();
+    let next = AtomicUsize::new(0);
+    let work = || {
+        while let Some(line) = lines.get(next.fetch_add(1, Ordering::Relaxed)) {
+            format_file(line);
+        }
+    };
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            let thread = std::thread::Builder::new().stack_size(256 << 20);
+            thread.spawn_scoped(scope, work).unwrap();
+        }
+    });
+}
+
+fn format_file(line: &str) {
+    let fields: Vec<&str> = line.split('\t').collect();
+    let [edition, input, output] = fields[..] else {
+        panic!("not three fields: {line}");
+    };
+    let edition = match edition {
+        "2015" => Edition::Edition2015,
+        "2018" => Edition::Edition2018,
+        "2021" => Edition::Edition2021,
+        _ => Edition::Edition2024,
+    };
+    let result = std::fs::read_to_string(input)
+        .map_err(|e| e.to_string())
+        .and_then(|text| format_text(&text, &Config::new(edition)).map_err(|e| e.to_string()));
+    match result {
+        Ok(formatted) => std::fs::write(output, formatted.text),
+        Err(message) => std::fs::write(format!("{output}.err"), message),
+    }
+    .unwrap();
 }

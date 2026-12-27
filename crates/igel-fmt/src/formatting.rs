@@ -1,0 +1,295 @@
+//! Formatting of one file, or of a piece of code inside a macro or comment.
+
+use std::cell::{Cell, RefCell};
+use std::cmp::min;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::rc::Rc;
+
+use crate::comment::LineClasses;
+use crate::config::Config;
+use crate::shape::Indent;
+use crate::skip::SkipContext;
+use crate::source_map::SnippetProvider;
+use crate::syntax::SyntaxError;
+use crate::syntax::ast;
+use crate::syntax::lexer::lex;
+use crate::syntax::parser::Parser;
+use crate::syntax::span::{BytePos, Span};
+use crate::utils::{contains_skip, indent_next_line};
+use crate::visitor::FmtVisitor;
+
+/// What the layout code noticed, apart from its output.
+#[derive(Clone, Default)]
+pub(crate) struct FormatReport(Rc<Findings>);
+
+#[derive(Default)]
+struct Findings {
+    lost_comment: Cell<bool>,
+    warnings: RefCell<Vec<(usize, Warning)>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Warning {
+    DeprecatedAttr,
+    BadAttr,
+}
+
+impl std::fmt::Display for Warning {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Warning::DeprecatedAttr => "`rustfmt_skip` is deprecated; use `rustfmt::skip`",
+            Warning::BadAttr => "invalid attribute",
+        })
+    }
+}
+
+impl FormatReport {
+    pub(crate) fn warn(&self, source: &SnippetProvider, span: Span, warning: Warning) {
+        let line = source.line_of_byte_pos(span.lo());
+        self.0.warnings.borrow_mut().push((line, warning));
+    }
+
+    /// A piece of code was left as it is, because a comment in it has no place in the layout.
+    pub(crate) fn lost_comment(&self) {
+        self.0.lost_comment.set(true);
+    }
+}
+
+/// The text of a file, parsed.
+pub(crate) struct ParsedFile {
+    pub(crate) source: SnippetProvider,
+    pub(crate) krate: ast::Crate,
+}
+
+impl ParsedFile {
+    pub(crate) fn new(text: Rc<str>, config: &Config) -> Result<ParsedFile, SyntaxError> {
+        let tokens = Rc::new(lex(text.clone(), config.edition())?);
+        Ok(ParsedFile {
+            krate: Parser::new(tokens).parse_crate()?,
+            source: SnippetProvider::new(text),
+        })
+    }
+}
+
+/// Formatted code, with `\n` at the end of lines.
+pub(crate) struct Layout {
+    pub(crate) text: String,
+    pub(crate) warnings: Vec<(usize, Warning)>,
+    /// Lines of the output that were left as they are.
+    skipped: Vec<(usize, usize)>,
+    macro_failure: bool,
+    lost_comment: bool,
+}
+
+pub(crate) fn lay_out(
+    file: &ParsedFile,
+    config: &Config,
+    skip: &SkipContext,
+    is_macro_def: bool,
+) -> Layout {
+    if config.disable_all_formatting() || contains_skip(&file.krate.attrs) {
+        return Layout {
+            text: file.source.entire_snippet().to_string(),
+            warnings: Vec::new(),
+            skipped: Vec::new(),
+            macro_failure: false,
+            lost_comment: false,
+        };
+    }
+    let report = FormatReport::default();
+    let mut visitor = FmtVisitor::new(config, &file.source, report.clone());
+    visitor.skip_context.update(skip.clone());
+    visitor.is_macro_def = is_macro_def;
+    visitor.last_pos = BytePos(0);
+    visitor.skip_empty_lines(file.source.end_pos());
+    visitor.format_file(&file.krate, file.source.end_pos());
+
+    let mut text = std::mem::take(&mut visitor.buffer);
+    text.truncate(text.trim_end_matches('\n').len());
+    text.push('\n');
+    Layout {
+        text,
+        warnings: report.0.warnings.take(),
+        skipped: visitor.skipped_range.take(),
+        macro_failure: visitor.macro_rewrite_failure,
+        lost_comment: report.0.lost_comment.get(),
+    }
+}
+
+/// A formatted file.
+#[derive(Debug)]
+pub struct Formatted {
+    pub text: String,
+    /// With the line of the input.
+    pub warnings: Vec<(usize, Warning)>,
+}
+
+#[derive(Debug)]
+pub enum FormatError {
+    Syntax {
+        line: usize,
+        column: usize,
+        message: String,
+    },
+    /// The layout code failed; the file has to stay as it is.
+    Internal(String),
+}
+
+impl std::fmt::Display for FormatError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            FormatError::Syntax {
+                line,
+                column,
+                message,
+            } => write!(f, "{line}:{column}: {message}"),
+            FormatError::Internal(message) => write!(f, "cannot be formatted: {message}"),
+        }
+    }
+}
+
+impl std::error::Error for FormatError {}
+
+/// Formats the text of a file.
+pub fn format_text(text: &str, config: &Config) -> Result<Formatted, FormatError> {
+    let source: Rc<str> = normalize(text).into();
+    let file = ParsedFile::new(source.clone(), config).map_err(|e| {
+        let at = e.span.lo().to_usize().min(source.len());
+        let before = source.get(..at).unwrap_or("");
+        let line_start = before.rfind('\n').map_or(0, |i| i + 1);
+        FormatError::Syntax {
+            line: before.matches('\n').count() + 1,
+            column: before[line_start..].chars().count() + 1,
+            message: e.message,
+        }
+    })?;
+    let mut skip = SkipContext::default();
+    skip.update_with_attrs(&file.krate.attrs);
+    let layout = catch_unwind(AssertUnwindSafe(|| lay_out(&file, config, &skip, false)))
+        .map_err(|panic| FormatError::Internal(panic_message(&*panic)))?;
+    Ok(Formatted {
+        text: layout.text,
+        warnings: layout.warnings,
+    })
+}
+
+/// Without byte order mark and carriage returns at the end of lines.
+fn normalize(text: &str) -> String {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    text.replace("\r\n", "\n")
+}
+
+fn panic_message(panic: &(dyn std::any::Any + Send)) -> String {
+    let text = panic.downcast_ref::<&str>().map(|s| s.to_string());
+    text.or_else(|| panic.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "unknown error".into())
+}
+
+/// Code formatted on its own.
+pub(crate) struct FormattedSnippet {
+    pub(crate) snippet: String,
+    non_formatted_ranges: Vec<(usize, usize)>,
+}
+
+impl FormattedSnippet {
+    /// Whether line `n`, counted from 1, was left as it is.
+    pub(crate) fn is_line_non_formatted(&self, n: usize) -> bool {
+        self.non_formatted_ranges
+            .iter()
+            .any(|(low, high)| *low <= n && n <= *high)
+    }
+}
+
+/// `None` if it cannot be formatted as a whole, in macro definitions also if a line with
+/// whitespace at the end is left.
+pub(crate) fn format_snippet(
+    snippet: &str,
+    config: &Config,
+    is_macro_def: bool,
+) -> Option<FormattedSnippet> {
+    let layout = catch_unwind(AssertUnwindSafe(|| {
+        let file = ParsedFile::new(snippet.into(), config).ok()?;
+        let mut skip = SkipContext::default();
+        skip.update_with_attrs(&file.krate.attrs);
+        Some(lay_out(&file, config, &skip, is_macro_def))
+    }));
+    let layout = layout.ok()??;
+    let unformatted =
+        is_macro_def && (layout.lost_comment || has_trailing_whitespace(&layout));
+    if layout.macro_failure || unformatted || layout.text.is_empty() && !snippet.is_empty() {
+        return None;
+    }
+    Some(FormattedSnippet {
+        snippet: layout.text,
+        non_formatted_ranges: layout.skipped,
+    })
+}
+
+fn has_trailing_whitespace(layout: &Layout) -> bool {
+    let is_skipped = |n: usize| layout.skipped.iter().any(|(lo, hi)| *lo <= n && n <= *hi);
+    let mut lines = layout.text.lines().enumerate();
+    lines.any(|(i, line)| line.ends_with(char::is_whitespace) && !is_skipped(i + 1))
+}
+
+/// Formats statements by putting them into a function.
+pub(crate) fn format_code_block(
+    code_snippet: &str,
+    config: &Config,
+    is_macro_def: bool,
+) -> Option<FormattedSnippet> {
+    const FN_MAIN_PREFIX: &str = "fn main() {\n";
+
+    let indent = Indent::from_width(config, config.tab_spaces());
+    let mut snippet = String::with_capacity(code_snippet.len() * 2);
+    snippet.push_str(FN_MAIN_PREFIX);
+    let mut need_indent = true;
+    for (kind, line) in LineClasses::new(code_snippet) {
+        if need_indent {
+            snippet.push_str(&indent.to_string(config));
+        }
+        snippet.push_str(&line);
+        snippet.push('\n');
+        need_indent = indent_next_line(kind, &line, config);
+    }
+    snippet.push('}');
+
+    let mut result = String::with_capacity(snippet.len());
+    let mut is_first = true;
+    let mut formatted = format_snippet(&snippet, config, is_macro_def)?;
+    for (low, high) in &mut formatted.non_formatted_ranges {
+        *low -= 1;
+        *high -= 1;
+    }
+
+    // Without the function around it, and with the lines one level to the left.
+    let text = &formatted.snippet;
+    let block_len = text.rfind('}').map_or(text.len(), |i| {
+        text[..i]
+            .strip_suffix(char::is_whitespace)
+            .map_or(i, str::len)
+    });
+    let block_start = min(FN_MAIN_PREFIX.len(), block_len);
+    let mut is_indented = true;
+    let indent_str = indent.to_string(config);
+    for (kind, ref line) in LineClasses::new(&text[block_start..block_len]) {
+        if !is_first {
+            result.push('\n');
+        } else {
+            is_first = false;
+        }
+        let trimmed_line = if !is_indented {
+            line
+        } else if line.len() > config.max_width() {
+            // Either a comment or string that is too long, or something was not formatted.
+            return None;
+        } else {
+            line.strip_prefix(indent_str.as_ref()).unwrap_or(line)
+        };
+        result.push_str(trimmed_line);
+        is_indented = indent_next_line(kind, line, config);
+    }
+    Some(FormattedSnippet {
+        snippet: result,
+        non_formatted_ranges: formatted.non_formatted_ranges,
+    })
+}

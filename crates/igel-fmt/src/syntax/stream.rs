@@ -79,6 +79,19 @@ impl TokenTrees {
     pub fn peek(&self) -> Option<TokenTree> {
         self.clone().next()
     }
+
+    /// What is left.
+    pub fn rest(&self) -> TokenStream {
+        self.0.clone()
+    }
+
+    /// What was taken since `rest` was `before`.
+    pub fn taken_since(&self, before: TokenStream) -> TokenStream {
+        TokenStream {
+            end: self.0.start,
+            ..before
+        }
+    }
 }
 
 impl Iterator for TokenTrees {

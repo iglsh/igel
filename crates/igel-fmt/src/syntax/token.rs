@@ -38,6 +38,19 @@ pub struct Lit {
     pub suffix: Option<Symbol>,
 }
 
+impl Lit {
+    /// `1.0`, `1f32`
+    pub fn is_semantic_float(&self) -> bool {
+        match self.kind {
+            LitKind::Float => true,
+            LitKind::Integer => self
+                .suffix
+                .is_some_and(|s| matches!(s.as_str(), "f16" | "f32" | "f64" | "f128")),
+            _ => false,
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum TokenKind {
     Eq,

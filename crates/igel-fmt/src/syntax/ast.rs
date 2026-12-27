@@ -285,6 +285,19 @@ pub enum MetaItemInner {
     Lit(MetaItemLit),
 }
 
+impl MetaItem {
+    pub fn has_name(&self, name: Symbol) -> bool {
+        self.path == name
+    }
+
+    pub fn value(&self) -> Option<&MetaItemLit> {
+        match &self.kind {
+            MetaItemKind::NameValue(lit) => Some(lit),
+            _ => None,
+        }
+    }
+}
+
 impl MetaItemInner {
     pub fn span(&self) -> Span {
         match self {
@@ -760,6 +773,8 @@ pub enum ExprKind {
     Array(Vec<Box<Expr>>),
     ConstBlock(AnonConst),
     Call(Box<Expr>, Vec<Box<Expr>>),
+    /// `move(value)`, with the span of `move`.
+    Move(Box<Expr>, Span),
     MethodCall(Box<MethodCall>),
     Tup(Vec<Box<Expr>>),
     Binary(BinOp, Box<Expr>, Box<Expr>),
