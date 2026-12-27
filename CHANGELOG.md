@@ -12,6 +12,8 @@ Igel uses `YEAR.MINOR.PATCH` for stable versions. Release candidates append
   libtest by default.
 - URC checks borrows and lifetimes through calls, closures and destructors.
 - Fix fresh test programs occasionally being killed at launch on macOS while Igel stored them.
+- Fix a copy of a package reusing the original's artifacts although they have its directory in them
+  (`env!("CARGO_MANIFEST_DIR")`).
 
 ## [2027.1.0-rc.3] - 2026-12-13
 

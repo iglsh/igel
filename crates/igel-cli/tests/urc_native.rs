@@ -173,6 +173,36 @@ fn platform_dependencies_reach_target_and_host_compilation() {
 }
 
 #[test]
+fn a_copy_of_a_package_knows_where_it_is() {
+    for batch in ["1", "0"] {
+        let dir = tempfile::tempdir().unwrap();
+        for copy in ["first", "second"] {
+            let root = dir.path().join(copy);
+            std::fs::create_dir_all(root.join("src")).unwrap();
+            let manifest = "[package]\nname=\"app\"\nversion=\"0.1.0\"\nedition=\"2021\"\n";
+            std::fs::write(root.join("Cargo.toml"), manifest).unwrap();
+            let lib = "pub fn dir()->&'static str {env!(\"CARGO_MANIFEST_DIR\")}\n";
+            std::fs::write(root.join("src/lib.rs"), lib).unwrap();
+            let main = "fn main(){println!(\"in={}\",app::dir());}\n";
+            std::fs::write(root.join("src/main.rs"), main).unwrap();
+            let output = Command::new(env!("CARGO_BIN_EXE_igl"))
+                .current_dir(&root)
+                .env("IGEL_HOME", dir.path().join("home"))
+                .env("IGEL_URC_BATCH", batch)
+                .args(["run", "--compiler", "urc", "--offline"])
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                stdout.contains(&format!("{copy}\n")),
+                "batch={batch}: {stdout}{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+    }
+}
+
+#[test]
 fn urc_builds_and_runs_a_native_workspace() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

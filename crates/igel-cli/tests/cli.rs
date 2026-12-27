@@ -3093,6 +3093,23 @@ fn option_env_reads_are_part_of_the_cache_key() {
 }
 
 #[test]
+fn a_copy_of_a_package_knows_where_it_is() {
+    let p = Project::new();
+    for copy in ["first", "second"] {
+        p.write(
+            &format!("{copy}/Cargo.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        );
+        p.write(
+            &format!("{copy}/src/main.rs"),
+            "fn main() { println!(\"in={}\", env!(\"CARGO_MANIFEST_DIR\")); }\n",
+        );
+        let out = p.igel_in(&p.path().join(copy), &["run"]);
+        assert!(text(&out).contains(&format!("{copy}\n")), "{}", text(&out));
+    }
+}
+
+#[test]
 fn build_script_rerun_if_env_changed_and_external_files_invalidate_the_cache() {
     let outside = tempfile::tempdir().unwrap();
     let header = outside.path().join("config.h");

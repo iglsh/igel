@@ -1336,6 +1336,7 @@ impl BuildExecutor {
                                 &base,
                                 Some(&declared),
                                 graph.node(id).unit.build_script.is_some(),
+                                &graph.node(id).unit.manifest_dir,
                             );
                             batch.rekey(id, &key);
                             let unit = &graph.node(id).unit;
@@ -1630,7 +1631,12 @@ impl BuildExecutor {
             .cas
             .as_ref()
             .and_then(|c| c.get_value(&format!("{base}-inputs")));
-        let key = effective_key(&base, recorded.as_ref(), unit.build_script.is_some());
+        let key = effective_key(
+            &base,
+            recorded.as_ref(),
+            unit.build_script.is_some(),
+            &unit.manifest_dir,
+        );
         (base, key)
     }
 
@@ -1725,6 +1731,7 @@ impl BuildExecutor {
             &identity.key,
             recorded.as_ref(),
             unit.build_script.is_some(),
+            &unit.manifest_dir,
         );
         if key != identity.key {
             identity.parts.insert(
@@ -2295,7 +2302,7 @@ impl UnitJob {
             );
         }
         let recorded: Option<DeclaredInputs> = cas.get_value(&format!("{base}-inputs"));
-        let key = effective_key(&base, recorded.as_ref(), has_script);
+        let key = effective_key(&base, recorded.as_ref(), has_script, &unit.manifest_dir);
         let fits = |m: &igel_cas::store::ArtifactManifest| {
             self.compiled_against
                 .as_ref()
@@ -2441,7 +2448,7 @@ impl UnitJob {
             .and_then(|_| read_record_key(unit, &mut igel_fingerprint::FingerprintCache::new()));
         let mut read_record: Option<inputs::ReadRecord> = None;
         let bump = |base_key: &str, declared: &DeclaredInputs, store_key: &mut String| {
-            let key = effective_key(base_key, Some(declared), has_script);
+            let key = effective_key(base_key, Some(declared), has_script, &unit.manifest_dir);
             if key != *store_key {
                 *store_key = key.clone();
                 if !script_only {
@@ -2836,8 +2843,9 @@ impl UnitJob {
             .as_ref()
             .map(|o| o.env_vars.iter().map(|(k, _)| k.clone()).collect())
             .unwrap_or_default();
+        // Where the package is isn't part of the key otherwise.
         let provided = |name: &str| {
-            name.starts_with("CARGO_")
+            name.starts_with("CARGO_") && !inputs::says_where(name)
                 || name == "OUT_DIR"
                 || script_env.iter().any(|n| n == name)
                 || self.config_env.iter().any(|(n, ..)| n == name)

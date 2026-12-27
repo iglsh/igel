@@ -42,7 +42,9 @@ impl DeclaredInputs {
             hb.update(b"\0env=");
             hb.update(name.as_bytes());
             hb.update(b"=");
-            match std::env::var_os(name) {
+            // Igel sets these for the package itself.
+            let own = root.filter(|_| says_where(name)).map(|root| root.into());
+            match own.or_else(|| std::env::var_os(name)) {
                 Some(v) => {
                     hb.update(b"1");
                     hb.update(v.to_string_lossy().as_bytes());
@@ -240,6 +242,7 @@ pub fn effective_key(
     base: &str,
     inputs: Option<&DeclaredInputs>,
     has_build_script: bool,
+    manifest_dir: &Path,
 ) -> String {
     // No recorded inputs and an empty set must give the same key.
     let declared = inputs.filter(|i| !i.is_empty());
@@ -250,7 +253,7 @@ pub fn effective_key(
     hb.update(base.as_bytes());
     if let Some(inputs) = declared {
         hb.update(b"\0inputs=");
-        hb.update(inputs.fingerprint().as_bytes());
+        hb.update(inputs.fingerprint_in(Some(manifest_dir)).as_bytes());
     }
     if has_build_script {
         hb.update(b"\0native-tools=");
@@ -386,6 +389,12 @@ pub fn from_script_output(
     inputs.native.sort();
     inputs.native.dedup();
     inputs
+}
+
+/// Whether a variable that Igel sets says where the package is: that isn't part of the key of
+/// a unit unless it reads one of them.
+pub fn says_where(name: &str) -> bool {
+    matches!(name, "CARGO_MANIFEST_DIR" | "CARGO_MANIFEST_PATH")
 }
 
 pub fn env_reads_from_dep_info(dep_info: &Path, provided: &dyn Fn(&str) -> bool) -> Vec<String> {
@@ -744,16 +753,26 @@ mod tests {
 
     #[test]
     fn empty_inputs_leave_a_plain_key_alone() {
-        assert_eq!(effective_key("base", None, false), "base");
+        assert_eq!(effective_key("base", None, false, Path::new("/p")), "base");
         assert_eq!(
-            effective_key("base", None, true),
-            effective_key("base", Some(&DeclaredInputs::default()), true)
+            effective_key("base", None, true, Path::new("/p")),
+            effective_key(
+                "base",
+                Some(&DeclaredInputs::default()),
+                true,
+                Path::new("/p")
+            )
         );
         assert_eq!(
-            effective_key("base", Some(&DeclaredInputs::default()), false),
+            effective_key(
+                "base",
+                Some(&DeclaredInputs::default()),
+                false,
+                Path::new("/p")
+            ),
             "base"
         );
-        assert_ne!(effective_key("base", None, true), "base");
+        assert_ne!(effective_key("base", None, true, Path::new("/p")), "base");
     }
 
     #[test]
@@ -764,15 +783,18 @@ mod tests {
         };
         // SAFETY-free: the variable name is unique to this test.
         unsafe { std::env::remove_var("IGEL_TEST_INPUT_VAR") };
-        let unset = effective_key("k", Some(&inputs), false);
+        let unset = effective_key("k", Some(&inputs), false, Path::new("/p"));
         unsafe { std::env::set_var("IGEL_TEST_INPUT_VAR", "one") };
-        let one = effective_key("k", Some(&inputs), false);
+        let one = effective_key("k", Some(&inputs), false, Path::new("/p"));
         unsafe { std::env::set_var("IGEL_TEST_INPUT_VAR", "two") };
-        let two = effective_key("k", Some(&inputs), false);
+        let two = effective_key("k", Some(&inputs), false, Path::new("/p"));
         unsafe { std::env::remove_var("IGEL_TEST_INPUT_VAR") };
         assert_ne!(unset, one);
         assert_ne!(one, two);
-        assert_eq!(unset, effective_key("k", Some(&inputs), false));
+        assert_eq!(
+            unset,
+            effective_key("k", Some(&inputs), false, Path::new("/p"))
+        );
     }
 
     #[test]
