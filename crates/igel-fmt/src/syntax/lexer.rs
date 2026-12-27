@@ -1,0 +1,559 @@
+//! Source text to tokens. What lies between two tokens is whitespace and comments, so that
+//! tokens and source together lose nothing.
+
+use std::rc::Rc;
+
+use unicode_ident::{is_xid_continue, is_xid_start};
+
+use super::ast::AttrStyle;
+use super::span::{BytePos, Span};
+use super::stream::TokenBuf;
+use super::symbol::{Edition, Symbol};
+use super::token::{CommentKind, Lit, LitKind, Token, TokenKind};
+use super::{PResult, SyntaxError};
+
+/// Reads all tokens of `src`, the last one being `Eof`.
+pub fn lex(src: Rc<str>, edition: Edition) -> PResult<TokenBuf> {
+    let mut lexer = Lexer {
+        src: &src,
+        bytes: src.as_bytes(),
+        pos: 0,
+        edition,
+    };
+    if u32::try_from(src.len()).is_err() {
+        return Err(SyntaxError::new("the file is too large", Span::default()));
+    }
+    lexer.pos = prologue_len(&src)?;
+    let mut tokens = Vec::with_capacity(src.len() / 4);
+    let mut closing = Vec::with_capacity(src.len() / 4);
+    let mut open: Vec<usize> = Vec::new();
+    loop {
+        let token = lexer.next_token()?;
+        if token.kind.open_delim().is_some() {
+            open.push(tokens.len());
+        } else if let Some(delim) = token.kind.close_delim() {
+            match open.pop() {
+                Some(i) if tokens_delim(&tokens, i) == Some(delim) => {
+                    closing[i] = tokens.len() as u32;
+                }
+                _ => return Err(SyntaxError::new("unexpected closing delimiter", token.span)),
+            }
+        }
+        tokens.push(token);
+        closing.push(0);
+        if token.kind == TokenKind::Eof {
+            break;
+        }
+    }
+    if let Some(i) = open.pop() {
+        let span = tokens[i].span;
+        return Err(SyntaxError::new("this delimiter is never closed", span));
+    }
+    Ok(TokenBuf {
+        src,
+        edition,
+        tokens,
+        closing,
+    })
+}
+
+fn tokens_delim(tokens: &[Token], i: usize) -> Option<super::token::Delimiter> {
+    tokens[i].kind.open_delim()
+}
+
+/// The length of what may stand before the first token: a shebang line and a frontmatter.
+fn prologue_len(src: &str) -> PResult<usize> {
+    let mut pos = shebang_len(src);
+    let rest = &src[pos..];
+    let blank = rest.len() - rest.trim_start_matches(is_whitespace).len();
+    let start = pos + blank;
+    if src[start..].starts_with("---") && (start == 0 || src[..start].ends_with('\n')) {
+        let dashes = src[start..].bytes().take_while(|b| *b == b'-').count();
+        let fence = format!("\n{}", "-".repeat(dashes));
+        let after = start + dashes;
+        let Some(end) = src[after..].find(&fence) else {
+            let span = Span::new(BytePos::from_usize(start), BytePos::from_usize(after));
+            return Err(SyntaxError::new("unclosed frontmatter", span));
+        };
+        let close = after + end + fence.len();
+        pos = src[close..].find('\n').map_or(src.len(), |n| close + n);
+    }
+    Ok(pos)
+}
+
+/// `#!` begins a shebang unless it begins an inner attribute.
+fn shebang_len(src: &str) -> usize {
+    let Some(rest) = src.strip_prefix("#!") else {
+        return 0;
+    };
+    let next = &rest[trivia_len(rest).unwrap_or(rest.len())..];
+    if next.starts_with('[') {
+        return 0;
+    }
+    src.find('\n').unwrap_or(src.len())
+}
+
+/// The length of the whitespace and the comments, other than doc comments, `text` begins with.
+/// `None` if a comment is not closed.
+pub fn trivia_len(text: &str) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let mut pos = 0;
+    loop {
+        match bytes.get(pos) {
+            Some(b' ' | b'\t'..=b'\r') => pos += 1,
+            Some(b'/') if bytes.get(pos + 1) == Some(&b'/') => {
+                if line_doc_style(&bytes[pos..]).is_some() {
+                    return Some(pos);
+                }
+                pos = line_end(bytes, pos);
+            }
+            Some(b'/') if bytes.get(pos + 1) == Some(&b'*') => {
+                if block_doc_style(&bytes[pos..]).is_some() {
+                    return Some(pos);
+                }
+                pos += block_comment_len(&bytes[pos..])?;
+            }
+            Some(0x80..) => match text[pos..].chars().next() {
+                Some(c) if is_whitespace(c) => pos += c.len_utf8(),
+                _ => return Some(pos),
+            },
+            _ => return Some(pos),
+        }
+    }
+}
+
+fn line_end(bytes: &[u8], pos: usize) -> usize {
+    bytes[pos..]
+        .iter()
+        .position(|b| *b == b'\n')
+        .map_or(bytes.len(), |n| pos + n)
+}
+
+fn line_doc_style(comment: &[u8]) -> Option<AttrStyle> {
+    match (comment.get(2), comment.get(3)) {
+        (Some(b'!'), _) => Some(AttrStyle::Inner),
+        (Some(b'/'), next) if next != Some(&b'/') => Some(AttrStyle::Outer),
+        _ => None,
+    }
+}
+
+fn block_doc_style(comment: &[u8]) -> Option<AttrStyle> {
+    match (comment.get(2), comment.get(3)) {
+        (Some(b'!'), _) => Some(AttrStyle::Inner),
+        (Some(b'*'), next) if !matches!(next, Some(b'*' | b'/')) => Some(AttrStyle::Outer),
+        _ => None,
+    }
+}
+
+/// Block comments nest.
+fn block_comment_len(bytes: &[u8]) -> Option<usize> {
+    let mut depth = 1;
+    let mut i = 2;
+    while depth > 0 {
+        match (bytes.get(i)?, bytes.get(i + 1)) {
+            (b'/', Some(b'*')) => {
+                depth += 1;
+                i += 2;
+            }
+            (b'*', Some(b'/')) => {
+                depth -= 1;
+                i += 2;
+            }
+            _ => i += 1,
+        }
+    }
+    Some(i)
+}
+
+/// `Pattern_White_Space`
+pub fn is_whitespace(c: char) -> bool {
+    matches!(
+        c,
+        '\u{9}'..='\u{D}' | ' ' | '\u{85}' | '\u{200E}' | '\u{200F}' | '\u{2028}' | '\u{2029}'
+    )
+}
+
+pub fn is_id_start(c: char) -> bool {
+    c == '_' || is_xid_start(c)
+}
+
+pub fn is_id_continue(c: char) -> bool {
+    is_xid_continue(c)
+}
+
+struct Lexer<'a> {
+    src: &'a str,
+    bytes: &'a [u8],
+    pos: usize,
+    edition: Edition,
+}
+
+impl Lexer<'_> {
+    fn byte(&self, ahead: usize) -> u8 {
+        self.bytes.get(self.pos + ahead).copied().unwrap_or(0)
+    }
+
+    fn char_at(&self, pos: usize) -> Option<char> {
+        self.src[pos..].chars().next()
+    }
+
+    fn starts_ident(&self, pos: usize) -> bool {
+        self.char_at(pos).is_some_and(is_id_start)
+    }
+
+    fn span_from(&self, start: usize) -> Span {
+        Span::new(BytePos::from_usize(start), BytePos::from_usize(self.pos))
+    }
+
+    fn error<T>(&self, message: &str, start: usize) -> PResult<T> {
+        let end = self.pos.max(start).min(self.src.len());
+        Err(SyntaxError::new(
+            message,
+            Span::new(BytePos::from_usize(start), BytePos::from_usize(end)),
+        ))
+    }
+
+    fn next_token(&mut self) -> PResult<Token> {
+        match trivia_len(&self.src[self.pos..]) {
+            Some(n) => self.pos += n,
+            None => return self.error("unterminated block comment", self.pos),
+        }
+        let start = self.pos;
+        let kind = self.token_kind()?;
+        Ok(Token::new(kind, self.span_from(start)))
+    }
+
+    fn token_kind(&mut self) -> PResult<TokenKind> {
+        use TokenKind::*;
+        let start = self.pos;
+        if start == self.bytes.len() {
+            return Ok(Eof);
+        }
+        let (kind, len) = match (self.byte(0), self.byte(1), self.byte(2)) {
+            (b'/', b'/', _) => {
+                let style = line_doc_style(&self.bytes[start..]).unwrap_or(AttrStyle::Outer);
+                self.pos = line_end(self.bytes, start);
+                return Ok(DocComment(CommentKind::Line, style));
+            }
+            (b'/', b'*', _) => {
+                let rest = &self.bytes[start..];
+                let style = block_doc_style(rest).unwrap_or(AttrStyle::Outer);
+                let Some(len) = block_comment_len(rest) else {
+                    return self.error("unterminated block doc-comment", start);
+                };
+                self.pos += len;
+                return Ok(DocComment(CommentKind::Block, style));
+            }
+            (b'0'..=b'9', ..) => return self.number(),
+            (b'"', ..) => {
+                self.pos += 1;
+                return self.string(LitKind::Str, start);
+            }
+            (b'\'', ..) => return self.lifetime_or_char(),
+            (b'b', b'\'', _) => {
+                self.pos += 2;
+                return self.char_literal(LitKind::Byte, start);
+            }
+            (b'b', b'"', _) => {
+                self.pos += 2;
+                return self.string(LitKind::ByteStr, start);
+            }
+            (b'b', b'r', b'"' | b'#') => {
+                self.pos += 2;
+                return self.raw_string(LitKind::ByteStrRaw, start);
+            }
+            (b'c', b'"', _) if self.edition >= Edition::Edition2021 => {
+                self.pos += 2;
+                return self.string(LitKind::CStr, start);
+            }
+            (b'c', b'r', b'"' | b'#') if self.edition >= Edition::Edition2021 => {
+                self.pos += 2;
+                return self.raw_string(LitKind::CStrRaw, start);
+            }
+            (b'r', b'"', _) => {
+                self.pos += 1;
+                return self.raw_string(LitKind::StrRaw, start);
+            }
+            (b'r', b'#', _) => {
+                if self.starts_ident(start + 2) {
+                    self.pos += 2;
+                    let name = self.eat_ident();
+                    return Ok(Ident(name, true));
+                }
+                self.pos += 1;
+                return self.raw_string(LitKind::StrRaw, start);
+            }
+            (b'a'..=b'z' | b'A'..=b'Z' | b'_', ..) => return self.ident(),
+            (b'.', b'.', b'.') => (DotDotDot, 3),
+            (b'.', b'.', b'=') => (DotDotEq, 3),
+            (b'.', b'.', _) => (DotDot, 2),
+            (b'<', b'<', b'=') => (ShlEq, 3),
+            (b'>', b'>', b'=') => (ShrEq, 3),
+            (b'<', b'<', _) => (Shl, 2),
+            (b'>', b'>', _) => (Shr, 2),
+            (b'<', b'-', _) => (LArrow, 2),
+            (b'<', b'=', _) => (Le, 2),
+            (b'>', b'=', _) => (Ge, 2),
+            (b'=', b'=', _) => (EqEq, 2),
+            (b'=', b'>', _) => (FatArrow, 2),
+            (b'!', b'=', _) => (Ne, 2),
+            (b'&', b'&', _) => (AndAnd, 2),
+            (b'|', b'|', _) => (OrOr, 2),
+            (b'-', b'>', _) => (RArrow, 2),
+            (b':', b':', _) => (PathSep, 2),
+            (b'+', b'=', _) => (PlusEq, 2),
+            (b'-', b'=', _) => (MinusEq, 2),
+            (b'*', b'=', _) => (StarEq, 2),
+            (b'/', b'=', _) => (SlashEq, 2),
+            (b'%', b'=', _) => (PercentEq, 2),
+            (b'^', b'=', _) => (CaretEq, 2),
+            (b'&', b'=', _) => (AndEq, 2),
+            (b'|', b'=', _) => (OrEq, 2),
+            (b'#', b'"' | b'#', _) if self.edition >= Edition::Edition2024 => {
+                self.pos += 2;
+                return self.error("this token is reserved in the 2024 edition", start);
+            }
+            (b, ..) => (
+                match b {
+                    b'.' => Dot,
+                    b'<' => Lt,
+                    b'>' => Gt,
+                    b'=' => Eq,
+                    b'!' => Bang,
+                    b'&' => And,
+                    b'|' => Or,
+                    b'-' => Minus,
+                    b':' => Colon,
+                    b'+' => Plus,
+                    b'*' => Star,
+                    b'/' => Slash,
+                    b'%' => Percent,
+                    b'^' => Caret,
+                    b'~' => Tilde,
+                    b'@' => At,
+                    b',' => Comma,
+                    b';' => Semi,
+                    b'#' => Pound,
+                    b'$' => Dollar,
+                    b'?' => Question,
+                    b'(' => OpenParen,
+                    b')' => CloseParen,
+                    b'{' => OpenBrace,
+                    b'}' => CloseBrace,
+                    b'[' => OpenBracket,
+                    b']' => CloseBracket,
+                    _ if self.starts_ident(start) => return self.ident(),
+                    _ => {
+                        self.pos += self.char_at(start).map_or(1, char::len_utf8);
+                        return self.error("unknown start of token", start);
+                    }
+                },
+                1,
+            ),
+        };
+        self.pos += len;
+        Ok(kind)
+    }
+
+    fn skip_id_continue(&mut self) {
+        while let Some(b) = self.bytes.get(self.pos) {
+            match b {
+                b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_' => self.pos += 1,
+                0x80.. => match self.char_at(self.pos) {
+                    Some(c) if is_id_continue(c) => self.pos += c.len_utf8(),
+                    _ => break,
+                },
+                _ => break,
+            }
+        }
+    }
+
+    fn eat_ident(&mut self) -> Symbol {
+        let start = self.pos;
+        self.skip_id_continue();
+        Symbol::intern(&self.src[start..self.pos])
+    }
+
+    fn ident(&mut self) -> PResult<TokenKind> {
+        let start = self.pos;
+        let name = self.eat_ident();
+        if matches!(self.byte(0), b'#' | b'"' | b'\'') && self.edition >= Edition::Edition2021 {
+            return self.error("unknown prefix", start);
+        }
+        Ok(TokenKind::Ident(name, false))
+    }
+
+    fn suffix(&mut self) -> Option<Symbol> {
+        self.starts_ident(self.pos).then(|| self.eat_ident())
+    }
+
+    fn literal(&mut self, kind: LitKind) -> TokenKind {
+        TokenKind::Literal(Lit {
+            kind,
+            symbol: super::symbol::kw::Empty,
+            suffix: self.suffix(),
+        })
+    }
+
+    /// After the opening quote.
+    fn string(&mut self, kind: LitKind, start: usize) -> PResult<TokenKind> {
+        loop {
+            match self.bytes.get(self.pos) {
+                Some(b'"') => break,
+                Some(b'\\') => self.pos += 2,
+                Some(_) => self.pos += 1,
+                None => return self.error("unterminated double quote string", start),
+            }
+        }
+        self.pos += 1;
+        Ok(self.literal(kind))
+    }
+
+    /// After the `r`.
+    fn raw_string(&mut self, kind: fn(u8) -> LitKind, start: usize) -> PResult<TokenKind> {
+        let hashes = self.bytes[self.pos..]
+            .iter()
+            .take_while(|b| **b == b'#')
+            .count();
+        self.pos += hashes;
+        if self.byte(0) != b'"' {
+            return self.error("found invalid character in raw string", start);
+        }
+        let Ok(count) = u8::try_from(hashes) else {
+            return self.error("too many `#` symbols", start);
+        };
+        self.pos += 1;
+        loop {
+            let Some(quote) = self.bytes[self.pos..].iter().position(|b| *b == b'"') else {
+                return self.error("unterminated raw string", start);
+            };
+            self.pos += quote + 1;
+            let rest = &self.bytes[self.pos..];
+            if rest.len() >= hashes && rest[..hashes].iter().all(|b| *b == b'#') {
+                self.pos += hashes;
+                return Ok(self.literal(kind(count)));
+            }
+        }
+    }
+
+    /// After the opening quote.
+    fn char_literal(&mut self, kind: LitKind, start: usize) -> PResult<TokenKind> {
+        match self.char_at(self.pos) {
+            Some('\\') if self.bytes[self.pos + 1..].starts_with(b"u{") => {
+                while !matches!(self.byte(0), b'}' | b'\'' | b'\n' | 0) {
+                    self.pos += 1;
+                }
+                self.pos += 1;
+            }
+            Some('\\') if self.byte(1) == b'x' => self.pos += 4,
+            Some('\\') => self.pos += 2,
+            Some('\'' | '\n' | '\r' | '\t') | None => {
+                return self.error("invalid character literal", start);
+            }
+            Some(c) => self.pos += c.len_utf8(),
+        }
+        if self.byte(0) != b'\'' {
+            self.pos = self.pos.min(self.bytes.len());
+            return self.error("unterminated character literal", start);
+        }
+        self.pos += 1;
+        Ok(self.literal(kind))
+    }
+
+    fn lifetime_or_char(&mut self) -> PResult<TokenKind> {
+        let start = self.pos;
+        self.pos += 1;
+        let first = self.char_at(self.pos);
+        let quoted = first.is_some_and(|c| {
+            self.bytes.get(self.pos + c.len_utf8()) == Some(&b'\'') || !is_id_start(c)
+        });
+        if quoted || first.is_none() {
+            return self.char_literal(LitKind::Char, start);
+        }
+        if self.byte(0) == b'r'
+            && self.byte(1) == b'#'
+            && self.edition >= Edition::Edition2021
+            && self.starts_ident(self.pos + 2)
+        {
+            self.pos += 2;
+            let name = self.pos;
+            self.skip_id_continue();
+            let name = Symbol::intern(&format!("'{}", &self.src[name..self.pos]));
+            return Ok(TokenKind::Lifetime(name, true));
+        }
+        self.skip_id_continue();
+        match self.byte(0) {
+            b'\'' => return self.error("character literal may only contain one codepoint", start),
+            b'#' if self.edition >= Edition::Edition2021 => {
+                return self.error("unknown prefix", start);
+            }
+            _ => {}
+        }
+        Ok(TokenKind::Lifetime(
+            Symbol::intern(&self.src[start..self.pos]),
+            false,
+        ))
+    }
+
+    fn eat_digits(&mut self, digit: fn(&u8) -> bool) -> bool {
+        let start = self.pos;
+        while self
+            .bytes
+            .get(self.pos)
+            .is_some_and(|b| *b == b'_' || digit(b))
+        {
+            self.pos += 1;
+        }
+        self.bytes[start..self.pos].iter().any(digit)
+    }
+
+    fn exponent(&mut self) -> bool {
+        self.pos += 1;
+        if matches!(self.byte(0), b'+' | b'-') {
+            self.pos += 1;
+        }
+        self.eat_digits(u8::is_ascii_digit)
+    }
+
+    fn number(&mut self) -> PResult<TokenKind> {
+        let start = self.pos;
+        let mut kind = LitKind::Integer;
+        let mut valid = true;
+        match (self.byte(0), self.byte(1)) {
+            (b'0', b'x') => {
+                self.pos += 2;
+                valid = self.eat_digits(u8::is_ascii_hexdigit);
+            }
+            (b'0', b'b' | b'o') => {
+                self.pos += 2;
+                valid = self.eat_digits(u8::is_ascii_digit);
+            }
+            _ => {
+                self.eat_digits(u8::is_ascii_digit);
+            }
+        }
+        if self.byte(0) == b'.' && self.byte(1) != b'.' && !self.starts_ident(self.pos + 1) {
+            kind = LitKind::Float;
+            self.pos += 1;
+            if self.byte(0).is_ascii_digit() {
+                self.eat_digits(u8::is_ascii_digit);
+                if matches!(self.byte(0), b'e' | b'E') {
+                    valid &= self.exponent();
+                }
+            }
+        } else if matches!(self.byte(0), b'e' | b'E') {
+            kind = LitKind::Float;
+            valid &= self.exponent();
+        }
+        if !valid {
+            return self.error("no valid digits found for number", start);
+        }
+        let symbol = Symbol::intern(&self.src[start..self.pos]);
+        let suffix = self.suffix();
+        Ok(TokenKind::Literal(Lit {
+            kind,
+            symbol,
+            suffix,
+        }))
+    }
+}

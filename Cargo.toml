@@ -10,6 +10,7 @@ members = [
     "crates/igel-cas",
     "crates/igel-registry",
     "crates/igel-resolver",
+    "crates/igel-fmt",
     "crates/igel-cli",
     "bench",
     "hyprlnk",
@@ -88,6 +89,7 @@ igel-scheduler = { path = "crates/igel-scheduler", version = "=2027.1.0-rc.3" }
 igel-compiler = { path = "crates/igel-compiler", version = "=2027.1.0-rc.3" }
 igel-cas = { path = "crates/igel-cas", version = "=2027.1.0-rc.3" }
 igel-registry = { path = "crates/igel-registry", version = "=2027.1.0-rc.3" }
+igel-fmt = { path = "crates/igel-fmt", version = "=2027.1.0-rc.3" }
 igel-resolver = { path = "crates/igel-resolver", version = "=2027.1.0-rc.3" }
 hyprlnk = { path = "hyprlnk", version = "=2027.1.0-rc.3" }
 # Cross-compilation (`igl cross`, `--cross`), without the hyprlnk it would bring: Igel links

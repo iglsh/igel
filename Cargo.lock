@@ -1039,6 +1039,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "igel-fmt"
+version = "2027.1.0-rc.3"
+dependencies = [
+ "serde",
+ "tempfile",
+ "thiserror",
+ "toml",
+ "tracing",
+ "unicode-ident",
+ "unicode-width",
+]
+
+[[package]]
 name = "igel-graph"
 version = "2027.1.0-rc.3"
 dependencies = [
