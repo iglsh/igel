@@ -166,7 +166,9 @@ def compare_chunk(files, rustfmt, args, listed, result):
         out.unlink(missing_ok=True)
         out.with_suffix(".err").unlink(missing_ok=True)
     lines = "".join(f"{edition}\t{file}\t{out}\n" for file, edition, _, out in jobs)
-    subprocess.run(["nice", args.batch, str(args.jobs)], input=lines.encode(), check=True)
+    subprocess.run(
+        ["nice", args.batch, str(args.jobs)], input=lines.encode(), check=True, timeout=600
+    )
 
     counts = result.counts
     for (file, edition, source, out), want in zip(jobs, expected):
@@ -181,6 +183,10 @@ def compare_chunk(files, rustfmt, args, listed, result):
         counts["files"] += 1
         if got == want:
             counts["identical"] += 1
+            continue
+        # rustfmt turns these into `\n` when it changes anything else.
+        if got is not None and got.replace(b"\r\n", b"\n") == want:
+            counts["identical but for keeping `\\r\\n`"] += 1
             continue
         if listed:
             listed.write(f"{edition}\t{file}\n")
