@@ -1,4 +1,4 @@
-//! `source` formatted in an edition gives the file of the same name in `target`, whose layout is
+//! `source` formatted in an edition gives the file of the same name in `expected`, whose layout is
 //! that of rustfmt.
 
 use std::fs;
@@ -10,7 +10,7 @@ use igel_fmt::format_text;
 fn check(edition: &str) {
     let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
     let config = Config::new(edition.parse::<Edition>().unwrap());
-    for entry in fs::read_dir(tests.join("target").join(edition)).unwrap() {
+    for entry in fs::read_dir(tests.join("expected").join(edition)).unwrap() {
         let target = entry.unwrap().path();
         let name = target.file_name().unwrap();
         let source = fs::read_to_string(tests.join("source").join(name)).unwrap();
