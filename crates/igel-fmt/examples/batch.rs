@@ -6,7 +6,11 @@
 //!
 //! `batch <threads> check` writes only what is wrong, which here is also a text that changes when
 //! it is formatted again, and tokens between which there is more than whitespace and comments.
+//!
+//! `batch <threads> hash` writes nothing, but prints a hash of what comes out for each input, to
+//! compare two versions, and with `time` as another argument also the microseconds it took.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::BufRead;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -15,6 +19,9 @@ use igel_fmt::config::{Config, Edition};
 use igel_fmt::format_text;
 use igel_fmt::syntax::lexer::lex;
 
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() {
     let threads = std::env::args().nth(1).map_or(1, |n| n.parse().unwrap());
     let lines: Vec<String> = std::io::stdin()
@@ -22,11 +29,22 @@ fn main() {
         .lines()
         .map_while(Result::ok)
         .collect();
-    let is_check = std::env::args().nth(2).is_some_and(|arg| arg == "check");
+    let has_arg = |name| std::env::args().skip(2).any(|arg| arg == name);
+    let (is_check, is_hash, is_time) = (has_arg("check"), has_arg("hash"), has_arg("time"));
     let next = AtomicUsize::new(0);
     let work = || {
         while let Some(line) = lines.get(next.fetch_add(1, Ordering::Relaxed)) {
             let start = Instant::now();
+            if is_hash {
+                let hash = hash_of_output(line);
+                let input = line.split('\t').nth(1).unwrap_or_default();
+                if is_time {
+                    println!("{} {hash:016x} {input}", start.elapsed().as_micros());
+                } else {
+                    println!("{hash:016x} {input}");
+                }
+                continue;
+            }
             format_file(line, is_check);
             let time = start.elapsed();
             if time > Duration::from_secs(1) {
@@ -40,6 +58,21 @@ fn main() {
             thread.spawn_scoped(scope, work).unwrap();
         }
     });
+}
+
+fn hash_of_output(line: &str) -> u64 {
+    let mut fields = line.split('\t');
+    let edition: Edition = fields.next().unwrap().parse().unwrap();
+    let mut hasher = DefaultHasher::new();
+    let text = std::fs::read_to_string(fields.next().unwrap()).unwrap_or_default();
+    match format_text(&text, &Config::new(edition)) {
+        Ok(formatted) => {
+            formatted.text.hash(&mut hasher);
+            format!("{:?}", formatted.warnings).hash(&mut hasher);
+        }
+        Err(e) => e.to_string().hash(&mut hasher),
+    }
+    hasher.finish()
 }
 
 fn format_file(line: &str, is_check: bool) {

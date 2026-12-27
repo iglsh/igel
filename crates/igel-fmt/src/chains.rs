@@ -92,7 +92,7 @@ fn format_overflow_style(span: Span, context: &RewriteContext<'_>) -> Option<Str
 }
 
 fn format_chain_item(
-    item: &ChainItem,
+    item: &ChainItem<'_>,
     context: &RewriteContext<'_>,
     rewrite_shape: Shape,
     allow_overflow: bool,
@@ -144,7 +144,12 @@ pub(crate) fn rewrite_chain(
     context: &RewriteContext<'_>,
     shape: Shape,
 ) -> RewriteResult {
-    let chain = Chain::from_ast(expr, context);
+    let converted = if context.config.use_try_shorthand() {
+        with_converted_tries(expr)
+    } else {
+        None
+    };
+    let chain = Chain::from_ast(converted.as_ref().unwrap_or(expr), context);
 
     // If this is just an expression with some `?`s, then format it trivially and
     // return early.
@@ -162,31 +167,28 @@ enum CommentPosition {
 }
 
 /// Information about an expression in a chain.
-struct SubExpr {
-    expr: ast::Expr,
+struct SubExpr<'a> {
+    expr: &'a ast::Expr,
     is_postfix_receiver: bool,
 }
 
 /// An expression plus trailing `?`s to be formatted together.
 #[derive(Debug)]
-struct ChainItem {
-    kind: ChainItemKind,
+struct ChainItem<'a> {
+    kind: ChainItemKind<'a>,
     tries: usize,
     // The entire span of the chain item, including the leading dot and any comments, e.g.
     // `.some_method(arg, arg)`, or  `. /* a comment */ my_attribute`.
     span: Span,
 }
 
-// FIXME: we can't use a reference here because to convert `try!` to `?` we
-// synthesise the AST node. However, I think we could use `Cow` and that
-// would remove a lot of cloning.
 #[derive(Debug)]
-enum ChainItemKind {
+enum ChainItemKind<'a> {
     Parent {
-        expr: ast::Expr,
+        expr: &'a ast::Expr,
         parens: bool,
     },
-    MethodCall(ast::PathSegment, Vec<ast::GenericArg>, Vec<Box<ast::Expr>>),
+    MethodCall(Ident, Vec<&'a ast::GenericArg>, &'a [Box<ast::Expr>]),
     StructField(Ident),
     /// Tuple field access like `foo.1`.
     TupleField {
@@ -201,7 +203,7 @@ enum ChainItemKind {
     Comment(String, CommentPosition),
 }
 
-impl ChainItemKind {
+impl<'a> ChainItemKind<'a> {
     fn is_block_like(&self, context: &RewriteContext<'_>, reps: &str) -> bool {
         match self {
             ChainItemKind::Parent { expr, .. } => utils::is_block_expr(context, expr, reps),
@@ -228,9 +230,9 @@ impl ChainItemKind {
 
     fn from_ast(
         context: &RewriteContext<'_>,
-        expr: &ast::Expr,
+        expr: &'a ast::Expr,
         is_postfix_receiver: bool,
-    ) -> (ChainItemKind, Span) {
+    ) -> (ChainItemKind<'a>, Span) {
         let (kind, span) = match &expr.kind {
             ast::ExprKind::MethodCall(call) => {
                 let types = match call.seg.args.as_deref() {
@@ -238,14 +240,14 @@ impl ChainItemKind {
                         .args
                         .iter()
                         .filter_map(|x| match x {
-                            ast::AngleBracketedArg::Arg(generic_arg) => Some(generic_arg.clone()),
+                            ast::AngleBracketedArg::Arg(generic_arg) => Some(generic_arg),
                             _ => None,
                         })
                         .collect::<Vec<_>>(),
                     _ => vec![],
                 };
                 let span = mk_sp(call.receiver.span.hi(), expr.span.hi());
-                let kind = ChainItemKind::MethodCall(call.seg.clone(), types, call.args.clone());
+                let kind = ChainItemKind::MethodCall(call.seg.ident, types, &call.args);
                 (kind, span)
             }
             ast::ExprKind::Field(nested, field) => {
@@ -275,7 +277,7 @@ impl ChainItemKind {
             _ => {
                 return (
                     ChainItemKind::Parent {
-                        expr: expr.clone(),
+                        expr,
                         parens: is_postfix_receiver && should_add_parens(expr, context),
                     },
                     expr.span,
@@ -289,7 +291,7 @@ impl ChainItemKind {
     }
 }
 
-impl Rewrite for ChainItem {
+impl Rewrite for ChainItem<'_> {
     fn rewrite(&self, context: &RewriteContext<'_>, shape: Shape) -> Option<String> {
         self.rewrite_result(context, shape).ok()
     }
@@ -298,15 +300,15 @@ impl Rewrite for ChainItem {
         let shape = shape.sub_width(self.tries, self.span)?;
         let rewrite = match self.kind {
             ChainItemKind::Parent {
-                ref expr,
+                expr,
                 parens: true,
             } => crate::expr::rewrite_paren(context, expr, shape, expr.span)?,
             ChainItemKind::Parent {
-                ref expr,
+                expr,
                 parens: false,
             } => expr.rewrite_result(context, shape)?,
-            ChainItemKind::MethodCall(ref segment, ref types, ref exprs) => {
-                Self::rewrite_method_call(segment.ident, types, exprs, self.span, context, shape)?
+            ChainItemKind::MethodCall(ident, ref types, exprs) => {
+                Self::rewrite_method_call(ident, types, exprs, self.span, context, shape)?
             }
             ChainItemKind::StructField(ident) => format!(".{}", rewrite_ident(context, ident)),
             ChainItemKind::TupleField { field, is_nested } => format!(
@@ -329,13 +331,13 @@ impl Rewrite for ChainItem {
     }
 }
 
-impl ChainItem {
-    fn new(context: &RewriteContext<'_>, expr: &SubExpr, tries: usize) -> ChainItem {
-        let (kind, span) = ChainItemKind::from_ast(context, &expr.expr, expr.is_postfix_receiver);
+impl<'a> ChainItem<'a> {
+    fn new(context: &RewriteContext<'_>, expr: &SubExpr<'a>, tries: usize) -> ChainItem<'a> {
+        let (kind, span) = ChainItemKind::from_ast(context, expr.expr, expr.is_postfix_receiver);
         ChainItem { kind, tries, span }
     }
 
-    fn comment(span: Span, comment: String, pos: CommentPosition) -> ChainItem {
+    fn comment(span: Span, comment: String, pos: CommentPosition) -> ChainItem<'a> {
         ChainItem {
             kind: ChainItemKind::Comment(comment, pos),
             tries: 0,
@@ -349,7 +351,7 @@ impl ChainItem {
 
     fn rewrite_method_call(
         method_name: Ident,
-        types: &[ast::GenericArg],
+        types: &[&ast::GenericArg],
         args: &[Box<ast::Expr>],
         span: Span,
         context: &RewriteContext<'_>,
@@ -371,14 +373,14 @@ impl ChainItem {
 }
 
 #[derive(Debug)]
-struct Chain {
-    parent: ChainItem,
-    children: Vec<ChainItem>,
+struct Chain<'a> {
+    parent: ChainItem<'a>,
+    children: Vec<ChainItem<'a>>,
 }
 
-impl Chain {
-    fn from_ast(expr: &ast::Expr, context: &RewriteContext<'_>) -> Chain {
-        let subexpr_list = Self::make_subexpr_list(expr, context);
+impl<'a> Chain<'a> {
+    fn from_ast(expr: &'a ast::Expr, context: &RewriteContext<'_>) -> Chain<'a> {
+        let subexpr_list = Self::make_subexpr_list(expr);
 
         // Un-parse the expression tree into ChainItems
         let mut rev_children = vec![];
@@ -415,7 +417,7 @@ impl Chain {
             post_comment_span: Span,
             post_comment_snippet: &str,
             prev_span_end: &mut BytePos,
-            children: &mut Vec<ChainItem>,
+            children: &mut Vec<ChainItem<'_>>,
         ) {
             let white_spaces = &[' ', '\t'];
             if post_comment_snippet
@@ -497,54 +499,72 @@ impl Chain {
 
     // Returns a Vec of the prefixes of the chain.
     // E.g., for input `a.b.c` we return [`a.b.c`, `a.b`, 'a']
-    fn make_subexpr_list(expr: &ast::Expr, context: &RewriteContext<'_>) -> Vec<SubExpr> {
+    fn make_subexpr_list(expr: &'a ast::Expr) -> Vec<SubExpr<'a>> {
         let mut subexpr_list = vec![SubExpr {
-            expr: expr.clone(),
+            expr,
             is_postfix_receiver: false,
         }];
-
-        while let Some(subexpr) = Self::pop_expr_chain(&subexpr_list.last().unwrap().expr, context)
-        {
+        while let Some(subexpr) = Self::pop_expr_chain(subexpr_list[subexpr_list.len() - 1].expr) {
             subexpr_list.push(subexpr);
         }
-
         subexpr_list
     }
 
-    // Returns the expression's subexpression, if it exists. When the subexpr
-    // is a try! macro, we'll convert it to shorthand when the option is set.
-    fn pop_expr_chain(expr: &ast::Expr, context: &RewriteContext<'_>) -> Option<SubExpr> {
-        match &expr.kind {
-            ast::ExprKind::MethodCall(call) => Some(SubExpr {
-                expr: Self::convert_try(&call.receiver, context),
-                is_postfix_receiver: true,
-            }),
-            ast::ExprKind::Field(subexpr, _)
-            | ast::ExprKind::Await(subexpr, _)
-            | ast::ExprKind::Use(subexpr, _)
-            | ast::ExprKind::Yield(ast::YieldKind::Postfix(subexpr)) => Some(SubExpr {
-                expr: Self::convert_try(subexpr, context),
-                is_postfix_receiver: true,
-            }),
-            ast::ExprKind::Try(subexpr) => Some(SubExpr {
-                expr: Self::convert_try(subexpr, context),
-                is_postfix_receiver: false,
-            }),
-            _ => None,
-        }
-    }
-
-    fn convert_try(expr: &ast::Expr, context: &RewriteContext<'_>) -> ast::Expr {
-        match &expr.kind {
-            ast::ExprKind::MacCall(mac) if context.config.use_try_shorthand() => {
-                convert_try_mac(mac).unwrap_or(expr.clone())
-            }
-            _ => expr.clone(),
-        }
+    // Returns the expression's subexpression, if it exists.
+    fn pop_expr_chain(expr: &'a ast::Expr) -> Option<SubExpr<'a>> {
+        Some(SubExpr {
+            expr: receiver(expr)?,
+            is_postfix_receiver: !matches!(expr.kind, ast::ExprKind::Try(_)),
+        })
     }
 }
 
-impl Rewrite for Chain {
+/// What the last item of a chain is applied to.
+fn receiver(expr: &ast::Expr) -> Option<&ast::Expr> {
+    match &expr.kind {
+        ast::ExprKind::MethodCall(call) => Some(&call.receiver),
+        ast::ExprKind::Field(receiver, _)
+        | ast::ExprKind::Await(receiver, _)
+        | ast::ExprKind::Use(receiver, _)
+        | ast::ExprKind::Yield(ast::YieldKind::Postfix(receiver))
+        | ast::ExprKind::Try(receiver) => Some(receiver),
+        _ => None,
+    }
+}
+
+fn receiver_mut(expr: &mut ast::Expr) -> Option<&mut ast::Expr> {
+    match &mut expr.kind {
+        ast::ExprKind::MethodCall(call) => Some(&mut call.receiver),
+        ast::ExprKind::Field(receiver, _)
+        | ast::ExprKind::Await(receiver, _)
+        | ast::ExprKind::Use(receiver, _)
+        | ast::ExprKind::Yield(ast::YieldKind::Postfix(receiver))
+        | ast::ExprKind::Try(receiver) => Some(receiver),
+        _ => None,
+    }
+}
+
+/// The chain with `?` for `try!`, if there is one in it.
+fn with_converted_tries(expr: &ast::Expr) -> Option<ast::Expr> {
+    let as_try = |expr: &ast::Expr| match &expr.kind {
+        ast::ExprKind::MacCall(mac) => convert_try_mac(mac),
+        _ => None,
+    };
+    let mut links = std::iter::successors(receiver(expr), |expr| receiver(expr));
+    let root = links.by_ref().last()?;
+    as_try(root)?;
+    let mut converted = expr.clone();
+    let mut link = &mut converted;
+    while let Some(receiver) = receiver_mut(link) {
+        link = receiver;
+        if let Some(expr) = as_try(link) {
+            *link = expr;
+        }
+    }
+    Some(converted)
+}
+
+impl Rewrite for Chain<'_> {
     fn rewrite(&self, context: &RewriteContext<'_>, shape: Shape) -> Option<String> {
         self.rewrite_result(context, shape).ok()
     }
@@ -607,7 +627,7 @@ trait ChainFormatter {
     // If `bar` were not part of the root, then foo would be orphaned and 'float'.
     fn format_root(
         &mut self,
-        parent: &ChainItem,
+        parent: &ChainItem<'_>,
         context: &RewriteContext<'_>,
         shape: Shape,
     ) -> Result<(), RewriteError>;
@@ -637,7 +657,7 @@ trait ChainFormatter {
 // formatters can delegate much behaviour to `ChainFormatterShared`.
 struct ChainFormatterShared<'a> {
     // The current working set of child items.
-    children: &'a [ChainItem],
+    children: &'a [ChainItem<'a>],
     // The current rewrites of items (includes trailing `?`s, but not any way to
     // connect the rewrites together).
     rewrites: Vec<String>,
@@ -651,7 +671,7 @@ struct ChainFormatterShared<'a> {
 }
 
 impl<'a> ChainFormatterShared<'a> {
-    fn new(chain: &'a Chain) -> ChainFormatterShared<'a> {
+    fn new(chain: &'a Chain<'a>) -> ChainFormatterShared<'a> {
         ChainFormatterShared {
             children: &chain.children,
             rewrites: Vec::with_capacity(chain.children.len() + 1),
@@ -809,8 +829,10 @@ impl<'a> ChainFormatterShared<'a> {
             child_shape.sub_width(shape.rhs_overhead(context.config) + last.tries, last.span)?
         };
 
-        let last_subexpr_str =
-            last_subexpr_str.unwrap_or(last.rewrite_result(context, last_shape)?);
+        let last_subexpr_str = match last_subexpr_str {
+            Some(rewrite) => rewrite,
+            None => last.rewrite_result(context, last_shape)?,
+        };
         self.rewrites.push(last_subexpr_str);
         Ok(())
     }
@@ -857,7 +879,7 @@ struct ChainFormatterBlock<'a> {
 }
 
 impl<'a> ChainFormatterBlock<'a> {
-    fn new(chain: &'a Chain) -> ChainFormatterBlock<'a> {
+    fn new(chain: &'a Chain<'a>) -> ChainFormatterBlock<'a> {
         ChainFormatterBlock {
             shared: ChainFormatterShared::new(chain),
             root_ends_with_block: false,
@@ -868,7 +890,7 @@ impl<'a> ChainFormatterBlock<'a> {
 impl<'a> ChainFormatter for ChainFormatterBlock<'a> {
     fn format_root(
         &mut self,
-        parent: &ChainItem,
+        parent: &ChainItem<'_>,
         context: &RewriteContext<'_>,
         shape: Shape,
     ) -> Result<(), RewriteError> {
@@ -945,7 +967,7 @@ struct ChainFormatterVisual<'a> {
 }
 
 impl<'a> ChainFormatterVisual<'a> {
-    fn new(chain: &'a Chain) -> ChainFormatterVisual<'a> {
+    fn new(chain: &'a Chain<'a>) -> ChainFormatterVisual<'a> {
         ChainFormatterVisual {
             shared: ChainFormatterShared::new(chain),
             offset: 0,
@@ -956,7 +978,7 @@ impl<'a> ChainFormatterVisual<'a> {
 impl<'a> ChainFormatter for ChainFormatterVisual<'a> {
     fn format_root(
         &mut self,
-        parent: &ChainItem,
+        parent: &ChainItem<'_>,
         context: &RewriteContext<'_>,
         shape: Shape,
     ) -> Result<(), RewriteError> {

@@ -13,4 +13,5 @@ toml.workspace = true
 rayon.workspace = true
 
 [dev-dependencies]
+mimalloc = { version = "0.1", default-features = false }
 tempfile.workspace = true

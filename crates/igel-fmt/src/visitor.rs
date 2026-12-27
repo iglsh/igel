@@ -679,7 +679,7 @@ impl<'b, 'a: 'b> FmtVisitor<'a> {
     ) -> FmtVisitor<'a> {
         FmtVisitor {
             parent_context: None,
-            buffer: String::with_capacity(snippet_provider.entire_snippet().len() * 2),
+            buffer: String::new(),
             last_pos: BytePos(0),
             block_indent: Indent::empty(),
             config,

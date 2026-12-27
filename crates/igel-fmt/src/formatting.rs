@@ -106,6 +106,8 @@ pub(crate) fn lay_out(
     }
     let report = FormatReport::default();
     let mut visitor = FmtVisitor::new(config, &file.source, report.clone());
+    let source_len = file.source.entire_snippet().len();
+    visitor.buffer.reserve(source_len + source_len / 8);
     visitor.skip_context.update(skip.clone());
     visitor.is_macro_def = is_macro_def;
     visitor.last_pos = BytePos(0);
