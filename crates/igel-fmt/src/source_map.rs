@@ -5,13 +5,17 @@
 use std::cell::OnceCell;
 use std::rc::Rc;
 
-use crate::comment::FindUncommented;
+use memchr::memchr_iter;
+
+use crate::comment::{FindUncommented, comment_marks};
 use crate::syntax::span::{BytePos, Span};
 
 /// The source of a file.
 pub(crate) struct SnippetProvider {
     src: Rc<str>,
     line_starts: OnceCell<Vec<u32>>,
+    /// Where `//` and `/*` are, also those in strings.
+    comment_marks: OnceCell<Vec<u32>>,
 }
 
 /// First and last line, counted from 1.
@@ -26,6 +30,7 @@ impl SnippetProvider {
         SnippetProvider {
             src,
             line_starts: OnceCell::new(),
+            comment_marks: OnceCell::new(),
         }
     }
 
@@ -44,11 +49,19 @@ impl SnippetProvider {
     /// The line, counted from 1.
     pub(crate) fn line_of_byte_pos(&self, pos: BytePos) -> usize {
         let starts = self.line_starts.get_or_init(|| {
-            let newlines = self.src.bytes().enumerate().filter(|(_, b)| *b == b'\n');
-            let after = newlines.map(|(i, _)| i as u32 + 1);
+            let after = memchr_iter(b'\n', self.src.as_bytes()).map(|i| i as u32 + 1);
             std::iter::once(0).chain(after).collect()
         });
         starts.partition_point(|start| *start <= pos.0)
+    }
+
+    /// Whether there is what begins a comment, which can also be in a string.
+    pub(crate) fn may_have_comment(&self, span: Span) -> bool {
+        let marks = self
+            .comment_marks
+            .get_or_init(|| comment_marks(&self.src).map(|mark| mark as u32).collect());
+        let next = marks.partition_point(|mark| *mark < span.lo().0);
+        marks.get(next).is_some_and(|mark| mark + 1 < span.hi().0)
     }
 
     pub(crate) fn lookup_line_range(&self, span: Span) -> LineRange {

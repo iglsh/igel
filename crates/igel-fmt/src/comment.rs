@@ -4,6 +4,8 @@ use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::iter;
 
+use memchr::memchr_iter;
+
 use crate::syntax::span::Span;
 
 use crate::config::Config;
@@ -14,6 +16,10 @@ use crate::utils::{
     count_newlines, first_line_width, last_line_width, trim_left_preserve_layout,
     trimmed_last_line_width, unicode_str_width,
 };
+
+mod scan;
+
+use scan::Comments;
 
 fn is_custom_comment(comment: &str) -> bool {
     if !comment.starts_with("//") {
@@ -1183,8 +1189,14 @@ pub(crate) trait FindUncommented {
 impl FindUncommented for str {
     fn find_uncommented(&self, pat: &str) -> Option<usize> {
         let first = self.find(pat)?;
-        let is_plain = pat.len() == 1 && !matches!(pat, "/" | "*" | "\"" | "'");
-        if is_plain && !self[..first].contains(['/', '"', '\'']) {
+        if pat.len() == 1 {
+            return find_byte_uncommented(self, pat.as_bytes()[0], first);
+        }
+        // The slow search doesn't look again at what ended an incomplete match.
+        let follows_partial = (1..pat.len())
+            .any(|len| pat.is_char_boundary(len) && self[..first].ends_with(&pat[..len]));
+        let end = first + pat.len();
+        if !follows_partial && Comments::new(self).next_before(end).is_none() {
             return Some(first);
         }
         find_uncommented_slowly(self, pat)
@@ -1202,6 +1214,18 @@ impl FindUncommented for str {
             None
         }
     }
+}
+
+/// The first `byte` outside of comments, with `first` being the first of all.
+fn find_byte_uncommented(text: &str, byte: u8, first: usize) -> Option<usize> {
+    let mut found = first;
+    let mut comments = Comments::new(text);
+    while let Some(comment) = comments.next_before(found + 1) {
+        if comment.end > found {
+            found = comment.end + memchr::memchr(byte, &text.as_bytes()[comment.end..])?;
+        }
+    }
+    Some(found)
 }
 
 fn find_uncommented_slowly(text: &str, pat: &str) -> Option<usize> {
@@ -1249,16 +1273,18 @@ pub(crate) fn find_comment_end(s: &str) -> Option<usize> {
 
 /// Whether there is what begins a comment, which can also be in a string.
 fn may_have_comment(text: &str) -> bool {
+    comment_marks(text).next().is_some()
+}
+
+/// Where `//` and `/*` are.
+pub(crate) fn comment_marks(text: &str) -> impl Iterator<Item = usize> {
     let bytes = text.as_bytes();
-    let slashes = text.match_indices('/');
-    slashes
-        .into_iter()
-        .any(|(i, _)| matches!(bytes.get(i + 1), Some(b'/' | b'*')))
+    memchr_iter(b'/', bytes).filter(|i| matches!(bytes.get(i + 1), Some(b'/' | b'*')))
 }
 
 /// Returns `true` if text contains any comment.
 pub(crate) fn contains_comment(text: &str) -> bool {
-    may_have_comment(text) && CharClasses::new(text.chars()).any(|(kind, _)| kind.is_comment())
+    may_have_comment(text) && Comments::new(text).next().is_some()
 }
 
 /// An iterator with any number of items looked at in advance.
@@ -1697,65 +1723,6 @@ impl<'a> Iterator for LineClasses<'a> {
     }
 }
 
-/// Iterator over functional and commented parts of a string. Any part of a string is either
-/// functional code, either *one* block comment, either *one* line comment. Whitespace between
-/// comments is functional code. Line comments contain their ending newlines.
-struct UngroupedCommentCodeSlices<'a> {
-    slice: &'a str,
-    iter: iter::Peekable<CharClasses<std::str::CharIndices<'a>>>,
-}
-
-impl<'a> UngroupedCommentCodeSlices<'a> {
-    fn new(code: &'a str) -> UngroupedCommentCodeSlices<'a> {
-        UngroupedCommentCodeSlices {
-            slice: code,
-            iter: CharClasses::new(code.char_indices()).peekable(),
-        }
-    }
-}
-
-impl<'a> Iterator for UngroupedCommentCodeSlices<'a> {
-    type Item = (CodeCharKind, usize, &'a str);
-
-    fn next(&mut self) -> Option<Self::Item> {
-        let (kind, (start_idx, _)) = self.iter.next()?;
-        match kind {
-            FullCodeCharKind::Normal | FullCodeCharKind::InString => {
-                // Consume all the Normal code
-                while let Some(&(char_kind, _)) = self.iter.peek() {
-                    if char_kind.is_comment() {
-                        break;
-                    }
-                    let _ = self.iter.next();
-                }
-            }
-            FullCodeCharKind::StartComment => {
-                // Consume the whole comment
-                loop {
-                    match self.iter.next() {
-                        Some((kind, ..)) if kind.inside_comment() => continue,
-                        _ => break,
-                    }
-                }
-            }
-            _ => panic!(),
-        }
-        let slice = match self.iter.peek() {
-            Some(&(_, (end_idx, _))) => &self.slice[start_idx..end_idx],
-            None => &self.slice[start_idx..],
-        };
-        Some((
-            if kind.is_comment() {
-                CodeCharKind::Comment
-            } else {
-                CodeCharKind::Normal
-            },
-            start_idx,
-            slice,
-        ))
-    }
-}
-
 /// Iterator over an alternating sequence of functional and commented parts of
 /// a string. The first item is always a, possibly zero length, subslice of
 /// functional text. Line style comments contain their ending newlines.
@@ -1779,59 +1746,48 @@ impl<'a> Iterator for CommentCodeSlices<'a> {
     type Item = (CodeCharKind, usize, &'a str);
 
     fn next(&mut self) -> Option<Self::Item> {
-        if self.last_slice_end == self.slice.len() {
+        let start = self.last_slice_end;
+        if start == self.slice.len() {
             return None;
         }
 
-        let mut sub_slice_end = self.last_slice_end;
-        let mut first_whitespace = None;
-        let subslice = &self.slice[self.last_slice_end..];
-        let mut iter = CharClasses::new(subslice.char_indices());
-
-        for (kind, (i, c)) in &mut iter {
-            let is_comment_connector = self.last_slice_kind == CodeCharKind::Normal
-                && &subslice[..2] == "//"
-                && [' ', '\t'].contains(&c);
-
-            if is_comment_connector && first_whitespace.is_none() {
-                first_whitespace = Some(i);
+        let mut comments = Comments::starting_at(self.slice, start);
+        let (kind, end) = match self.last_slice_kind {
+            CodeCharKind::Comment => {
+                let end = comments.next().map_or(self.slice.len(), |next| next.start);
+                (CodeCharKind::Normal, end)
             }
-
-            if kind.to_codecharkind() == self.last_slice_kind && !is_comment_connector {
-                let last_index = match first_whitespace {
-                    Some(j) => j,
-                    None => i,
-                };
-                sub_slice_end = self.last_slice_end + last_index;
-                break;
-            }
-
-            if !is_comment_connector {
-                first_whitespace = None;
-            }
-        }
-
-        if let (None, true) = (iter.next(), sub_slice_end == self.last_slice_end) {
-            // This was the last subslice.
-            sub_slice_end = match first_whitespace {
-                Some(i) => self.last_slice_end + i,
-                None => self.slice.len(),
-            };
-        }
-
-        let kind = match self.last_slice_kind {
-            CodeCharKind::Comment => CodeCharKind::Normal,
-            CodeCharKind::Normal => CodeCharKind::Comment,
+            CodeCharKind::Normal => (CodeCharKind::Comment, self.comments_end(comments)),
         };
-        let res = (
-            kind,
-            self.last_slice_end,
-            &self.slice[self.last_slice_end..sub_slice_end],
-        );
-        self.last_slice_end = sub_slice_end;
+        self.last_slice_end = end;
         self.last_slice_kind = kind;
+        Some((kind, start, &self.slice[start..end]))
+    }
+}
 
-        Some(res)
+impl CommentCodeSlices<'_> {
+    /// The end of the comments that follow each other from the start of `comments`. Spaces between
+    /// them belong to them if the first is a line comment.
+    fn comments_end(&self, mut comments: Comments<'_>) -> usize {
+        let start = self.last_slice_end;
+        let has_spaces = self.slice[start..].starts_with("//");
+        let mut end = start;
+        loop {
+            let rest = &self.slice[end..];
+            let after_spaces = if has_spaces {
+                self.slice.len() - rest.trim_start_matches([' ', '\t']).len()
+            } else {
+                end
+            };
+            match comments.next_before(after_spaces + 1) {
+                Some(comment) => end = comment.end,
+                None if has_spaces => {
+                    let slice = &self.slice[start..after_spaces];
+                    return start + slice.trim_end_matches([' ', '\t']).len();
+                }
+                None => return end,
+            }
+        }
     }
 }
 
@@ -1841,6 +1797,9 @@ pub(crate) fn recover_comment_removed(
     span: Span,
     context: &RewriteContext<'_>,
 ) -> String {
+    if !context.snippet_provider.may_have_comment(span) && !may_have_comment(&new) {
+        return new;
+    }
     let snippet = context.snippet(span);
     if snippet != new && changed_comment_content(snippet, &new) {
         context.report.lost_comment();
@@ -1876,6 +1835,11 @@ fn filter_normal_code_slowly(code: &str) -> String {
     buffer
 }
 
+fn comment_slices(code: &str) -> impl Iterator<Item = &str> {
+    let comments = may_have_comment(code).then(|| Comments::new(code));
+    comments.into_iter().flatten().map(|range| &code[range])
+}
+
 /// Returns `true` if the two strings of code have the same payload of comments.
 /// The payload of comments is everything in the string except:
 /// - actual code (not comments),
@@ -1883,18 +1847,21 @@ fn filter_normal_code_slowly(code: &str) -> String {
 /// - whitespace,
 /// - '*' at the beginning of lines in block comments.
 fn changed_comment_content(orig: &str, new: &str) -> bool {
-    if !may_have_comment(orig) && !may_have_comment(new) {
-        return false;
+    let mut orig_comments = comment_slices(orig);
+    let mut new_comments = comment_slices(new);
+    loop {
+        let (orig_comment, new_comment) = (orig_comments.next(), new_comments.next());
+        if orig_comment != new_comment {
+            let rest = orig_comment.into_iter().chain(orig_comments);
+            let new_rest = new_comment.into_iter().chain(new_comments);
+            return rest
+                .flat_map(CommentReducer::new)
+                .ne(new_rest.flat_map(CommentReducer::new));
+        }
+        if orig_comment.is_none() {
+            return false;
+        }
     }
-    // Cannot write this as a fn since we cannot return types containing closures.
-    let code_comment_content = |code| {
-        let slices = UngroupedCommentCodeSlices::new(code);
-        slices
-            .filter(|(kind, _, _)| *kind == CodeCharKind::Comment)
-            .flat_map(|(_, _, s)| CommentReducer::new(s))
-    };
-
-    code_comment_content(orig).ne(code_comment_content(new))
 }
 
 /// Iterator over the 'payload' characters of a comment.
@@ -1963,24 +1930,29 @@ fn remove_comment_header(comment: &str) -> &str {
 }
 
 #[cfg(test)]
+mod slow;
+
+#[cfg(test)]
 mod test {
+    use super::slow::{SlowCommentCodeSlices, UngroupedCommentCodeSlices};
     use super::*;
 
     #[test]
     fn shortcuts_change_nothing() {
         let parts = [
-            "a", " ", "/", "/", "*", "\"", "'", "\\", "\n", "r#", "#", "(", ",", "é",
+            "a", " ", "/", "/", "*", "\"", "'", "\\", "\n", "r#", "#", "(", ",", "é", ".",
+            "r", "//", "/*", "*/", "\t",
         ];
         let mut seed = 1u32;
         let mut random = |n: usize| {
             seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
             (seed >> 16) as usize % n
         };
-        for _ in 0..50_000 {
-            let text: String = (0..random(12))
+        for _ in 0..200_000 {
+            let text: String = (0..random(16))
                 .map(|_| parts[random(parts.len())])
                 .collect();
-            for pat in ["a", "(", ",", "/", "*", "\"", "'", "a(", "//"] {
+            for pat in ["a", "(", ",", "/", "*", "\"", "'", "a(", "//", "aa(", ".."] {
                 let slow = find_uncommented_slowly(&text, pat);
                 assert_eq!(text.find_uncommented(pat), slow, "{pat} in {text:?}");
             }
@@ -1988,6 +1960,14 @@ mod test {
             assert_eq!(contains_comment(&text), slow, "{text:?}");
             let slow = filter_normal_code_slowly(&text);
             assert_eq!(filter_normal_code(&text), slow, "{text:?}");
+            let slow: Vec<_> = SlowCommentCodeSlices::new(&text).collect();
+            let fast: Vec<_> = CommentCodeSlices::new(&text).collect();
+            assert_eq!(fast, slow, "{text:?}");
+            let slow = UngroupedCommentCodeSlices::new(&text)
+                .filter(|(kind, _, _)| *kind == CodeCharKind::Comment)
+                .map(|(_, start, slice)| start..start + slice.len());
+            let slow: Vec<_> = slow.collect();
+            assert_eq!(Comments::new(&text).collect::<Vec<_>>(), slow, "{text:?}");
         }
     }
 
