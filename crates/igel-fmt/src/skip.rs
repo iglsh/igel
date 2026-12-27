@@ -19,6 +19,10 @@ pub(crate) struct SkipContext {
 }
 
 impl SkipContext {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.macros.is_empty() && self.attributes.is_empty()
+    }
+
     pub(crate) fn update_with_attrs(&mut self, attrs: &[ast::Attribute]) {
         self.macros.extend(get_skip_names("macros", attrs));
         self.attributes.extend(get_skip_names("attributes", attrs));
@@ -56,6 +60,10 @@ impl Extend<String> for SkipNameContext {
 }
 
 impl SkipNameContext {
+    fn is_empty(&self) -> bool {
+        matches!(self, Self::Values(values) if values.is_empty())
+    }
+
     pub(crate) fn update(&mut self, other: Self) {
         match (self, other) {
             // If we're already skipping everything, nothing more can be added

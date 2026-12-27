@@ -9,6 +9,7 @@ use std::sync::Once;
 use crate::comment::LineClasses;
 use crate::config::{Config, NewlineStyle};
 use crate::keep::keep_item_at;
+use crate::layouts::Layouts;
 use crate::shape::Indent;
 use crate::skip::SkipContext;
 use crate::source_map::SnippetProvider;
@@ -27,6 +28,9 @@ pub(crate) struct FormatReport(Rc<Findings>);
 
 #[derive(Default)]
 struct Findings {
+    layouts: Rc<Layouts>,
+    /// Grows with everything that happens apart from the output.
+    effects: Cell<usize>,
     lost_comment: Cell<bool>,
     warnings: RefCell<Vec<(usize, Warning)>>,
 }
@@ -52,13 +56,35 @@ impl std::fmt::Display for Warning {
 }
 
 impl FormatReport {
+    fn new(layouts: Rc<Layouts>) -> FormatReport {
+        FormatReport(Rc::new(Findings {
+            layouts,
+            ..Findings::default()
+        }))
+    }
+
+    pub(crate) fn layouts(&self) -> &Layouts {
+        &self.0.layouts
+    }
+
+    pub(crate) fn effects(&self) -> usize {
+        self.0.effects.get()
+    }
+
+    /// Something other than the output changed, so that this layout can't be used again.
+    pub(crate) fn note_effect(&self) {
+        self.0.effects.set(self.0.effects.get() + 1);
+    }
+
     pub(crate) fn warn(&self, source: &SnippetProvider, span: Span, warning: Warning) {
+        self.note_effect();
         let line = source.line_of_byte_pos(span.lo());
         self.0.warnings.borrow_mut().push((line, warning));
     }
 
     /// A piece of code was left as it is, because a comment in it has no place in the layout.
     pub(crate) fn lost_comment(&self) {
+        self.note_effect();
         self.0.lost_comment.set(true);
     }
 }
@@ -94,6 +120,7 @@ pub(crate) fn lay_out(
     config: &Config,
     skip: &SkipContext,
     is_macro_def: bool,
+    layouts: &Rc<Layouts>,
 ) -> Layout {
     if config.disable_all_formatting() || contains_skip(&file.krate.attrs) {
         return Layout {
@@ -104,7 +131,7 @@ pub(crate) fn lay_out(
             lost_comment: false,
         };
     }
-    let report = FormatReport::default();
+    let report = FormatReport::new(layouts.clone());
     let mut visitor = FmtVisitor::new(config, &file.source, report.clone());
     let source_len = file.source.entire_snippet().len();
     visitor.buffer.reserve(source_len + source_len / 8);
@@ -214,7 +241,8 @@ pub(crate) fn format_parsed(
     config: &Config,
     skip: &SkipContext,
 ) -> Result<Formatted, FormatError> {
-    let mut formatted = format_once(text, file, config, skip)?;
+    let layouts = Rc::default();
+    let mut formatted = format_once(text, file, config, skip, &layouts)?;
     if formatted.text == text {
         return Ok(formatted);
     }
@@ -224,7 +252,7 @@ pub(crate) fn format_parsed(
             what: "result in invalid code",
         };
         let file = parse_text(&formatted.text, config).map_err(invalid)?;
-        let again = format_once(&formatted.text, file, config, skip)?;
+        let again = format_once(&formatted.text, file, config, skip, &layouts)?;
         if again.text == formatted.text {
             break;
         }
@@ -238,6 +266,7 @@ fn format_once(
     mut file: ParsedFile,
     config: &Config,
     skip: &SkipContext,
+    layouts: &Rc<Layouts>,
 ) -> Result<Formatted, FormatError> {
     let source = file.source.entire_snippet().clone();
     let mut kept = Vec::new();
@@ -245,7 +274,7 @@ fn format_once(
     loop {
         STEPS_LEFT.set(2_000_000 + 50 * text.len());
         let (layout, change) = catch_quietly(|| {
-            let layout = lay_out(&file, config, skip, false);
+            let layout = lay_out(&file, config, skip, false, layouts);
             let change = if *layout.text == *source {
                 None
             } else {
@@ -286,6 +315,7 @@ fn format_once(
             if kept.len() == count {
                 return Err(error);
             }
+            layouts.clear();
             continue;
         }
         let mut warnings = layout.warnings;
@@ -393,7 +423,7 @@ pub(crate) fn format_snippet(
         let file = ParsedFile::new(snippet.into(), config).ok()?;
         let mut skip = SkipContext::default();
         skip.update_with_attrs(&file.krate.attrs);
-        Some(lay_out(&file, config, &skip, is_macro_def))
+        Some(lay_out(&file, config, &skip, is_macro_def, &Rc::default()))
     }));
     let layout = layout.ok()??;
     let unformatted = is_macro_def && (layout.lost_comment || has_trailing_whitespace(&layout));

@@ -16,6 +16,7 @@ use crate::items::{
     FnBraceStyle, FnSig, StaticParts, StructParts, format_impl, format_trait, format_trait_alias,
     is_mod_decl, is_use_item, rewrite_extern_crate, rewrite_type_alias,
 };
+use crate::layouts::{Key, Layout};
 use crate::macros::{MacroPosition, macro_style, rewrite_macro, rewrite_macro_def};
 use crate::rewrite::{Rewrite, RewriteContext};
 use crate::shape::{Indent, Shape};
@@ -27,6 +28,11 @@ use crate::utils::{
     self, contains_skip, count_newlines, depr_skip_annotation, format_safety, inner_attributes,
     last_line_width, mk_sp, ptr_vec_to_ref_vec, rewrite_ident, starts_with_newline,
 };
+
+// Kinds of layouts.
+const STMT: u8 = 0;
+const LAST_STMT: u8 = 1;
+const ITEM: u8 = 2;
 
 pub(crate) struct FmtVisitor<'a> {
     parent_context: Option<&'a RewriteContext<'a>>,
@@ -118,9 +124,7 @@ impl<'b, 'a: 'b> FmtVisitor<'a> {
                         get_span_without_attrs(stmt.as_ast_node()),
                     );
                 } else {
-                    let shape = self.shape();
-                    let rewrite = self.with_context(|ctx| stmt.rewrite(ctx, shape));
-                    self.push_rewrite(stmt.span(), rewrite)
+                    self.push_stmt(stmt);
                 }
             }
             ast::StmtKind::MacCall(ref mac_stmt) => {
@@ -136,6 +140,71 @@ impl<'b, 'a: 'b> FmtVisitor<'a> {
                 self.format_missing(stmt.span().hi());
             }
             ast::StmtKind::Empty => (),
+        }
+    }
+
+    fn push_stmt(&mut self, stmt: &Stmt<'_>) {
+        let span = stmt.span();
+        let snippet = self.snippet(span);
+        let kind = if stmt.is_last() { LAST_STMT } else { STMT };
+        let key = self.layout_key(snippet, kind);
+        match key.and_then(|key| self.report.layouts().get(&key)) {
+            Some(Layout::Same) => return self.push_known(span, snippet),
+            Some(Layout::Text(text)) => return self.push_known(span, &text),
+            None => {}
+        }
+        let effects = self.report.effects();
+        let shape = self.shape();
+        let rewrite = self.with_context(|ctx| stmt.rewrite(ctx, shape));
+        if let Some(key) = key
+            && self.report.effects() == effects
+        {
+            let text = rewrite.as_deref().unwrap_or(snippet.trim());
+            if text == snippet {
+                self.report.layouts().insert(key, Layout::Same);
+            } else if self.parent_context.is_some() {
+                // The statements of a function itself are laid out once.
+                self.report.layouts().insert(key, Layout::Text(text.into()));
+            }
+        }
+        self.push_rewrite(span, rewrite);
+    }
+
+    /// `None` where more than the text and its indentation decide.
+    fn layout_key(&self, snippet: &str, kind: u8) -> Option<Key> {
+        let is_plain = self.skip_context.is_empty() && !self.is_macro_def;
+        is_plain.then(|| Key::new(snippet, self.block_indent, kind))
+    }
+
+    fn push_known(&mut self, span: Span, text: &str) {
+        self.format_missing_with_indent(span.lo());
+        self.push_str(text);
+        self.last_pos = span.hi();
+    }
+
+    /// Lays out an item, unless it is known to stay as it is. `span` is with its attributes.
+    fn visit_unless_known(
+        &mut self,
+        attrs: &[ast::Attribute],
+        span: Span,
+        visit: impl FnOnce(&mut Self),
+    ) {
+        let snippet = self.snippet(span);
+        let key = self
+            .layout_key(snippet, ITEM)
+            .filter(|_| !contains_skip(attrs));
+        let Some(key) = key else {
+            return visit(self);
+        };
+        if self.report.layouts().get(&key).is_some() {
+            return self.push_known(span, snippet);
+        }
+        let effects = self.report.effects();
+        let start = self.buffer.len();
+        visit(self);
+        let is_same = self.last_pos == span.hi() && self.buffer[start..].ends_with(snippet);
+        if is_same && self.report.effects() == effects {
+            self.report.layouts().insert(key, Layout::Same);
         }
     }
 
@@ -362,6 +431,10 @@ impl<'b, 'a: 'b> FmtVisitor<'a> {
     }
 
     pub(crate) fn visit_item(&mut self, item: &ast::Item) {
+        self.visit_unless_known(&item.attrs, item.span(), |this| this.visit_new_item(item));
+    }
+
+    fn visit_new_item(&mut self, item: &ast::Item) {
         // This is where we bail out if there is a skip attribute. This is only
         // complex in the module case. It is complex because the module could be
         // in a separate file and there might be attributes in both files, but
@@ -541,6 +614,10 @@ impl<'b, 'a: 'b> FmtVisitor<'a> {
     }
 
     pub(crate) fn visit_assoc_item(&mut self, ai: &ast::AssocItem) {
+        self.visit_unless_known(&ai.attrs, ai.span(), |this| this.visit_new_assoc_item(ai));
+    }
+
+    fn visit_new_assoc_item(&mut self, ai: &ast::AssocItem) {
         let skip_span = ai.span;
 
         if self.visit_attrs(&ai.attrs, ast::AttrStyle::Outer) {
@@ -661,6 +738,7 @@ impl<'b, 'a: 'b> FmtVisitor<'a> {
         // So here we need to take a minimum between the two.
         let lo = std::cmp::min(attrs_end + 1, first_line);
         self.push_rewrite_inner(item_span, None);
+        self.report.note_effect();
         let hi = self.line_number + 1;
         self.skipped_range.borrow_mut().push((lo, hi));
     }

@@ -120,6 +120,7 @@ fn return_macro_parse_failure_fallback(
 ) -> RewriteResult {
     // Mark this as a failure however we format it
     context.macro_rewrite_failure.replace(true);
+    context.report.note_effect();
 
     // Heuristically determine whether the last line of the macro uses "Block" style
     // rather than using "Visual" style, or another indentation style.
@@ -139,6 +140,7 @@ fn return_macro_parse_failure_fallback(
             .macro_error(MacroErrorKind::Unknown, span);
     }
 
+    context.report.note_effect();
     context.skipped_range.borrow_mut().push((
         context.snippet_provider.line_of_byte_pos(span.lo()),
         context.snippet_provider.line_of_byte_pos(span.hi()),
@@ -172,6 +174,7 @@ pub(crate) fn rewrite_macro(
         match result {
             Err(..) => {
                 context.macro_rewrite_failure.replace(true);
+    context.report.note_effect();
                 Err(RewriteError::MacroFailure {
                     kind: MacroErrorKind::Unknown,
                     span: mac.span(),
@@ -179,6 +182,7 @@ pub(crate) fn rewrite_macro(
             }
             Ok(Err(e)) => {
                 context.macro_rewrite_failure.replace(true);
+    context.report.note_effect();
                 Err(e)
             }
             Ok(rw) => rw,

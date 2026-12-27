@@ -66,6 +66,10 @@ impl<'a> Stmt<'a> {
         result
     }
 
+    pub(crate) fn is_last(&self) -> bool {
+        self.is_last
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         matches!(self.inner.kind, ast::StmtKind::Empty)
     }
