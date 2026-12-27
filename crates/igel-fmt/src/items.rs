@@ -5,7 +5,7 @@ use std::cmp::{Ordering, max, min};
 
 use crate::syntax::ast;
 use crate::syntax::span::{BytePos, DUMMY_SP, Span};
-use crate::syntax::symbol::{Ident};
+use crate::syntax::symbol::Ident;
 
 use crate::attr::filter_inline_attrs;
 use crate::comment::{
@@ -51,8 +51,6 @@ impl Rewrite for ast::Local {
     }
 
     fn rewrite_result(&self, context: &RewriteContext<'_>, shape: Shape) -> RewriteResult {
-
-
         if contains_skip(&self.attrs) {
             return Err(RewriteError::SkipFormatting);
         }
@@ -233,7 +231,7 @@ fn same_line_else_kw_and_brace(
         .last()
         .expect("initializer expression is multi-lined")
         .strip_prefix(indent.as_ref())
-        .map_or(false, |l| !l.starts_with(char::is_whitespace))
+        .is_some_and(|l| !l.starts_with(char::is_whitespace))
 }
 
 fn allow_single_line_let_else_block(result: &str, block: &ast::Block) -> bool {
@@ -313,7 +311,7 @@ impl<'a> FnSig<'a> {
             constness: method_sig.header.constness,
             defaultness,
             ext: method_sig.header.ext,
-            decl: &*method_sig.decl,
+            decl: &method_sig.decl,
             generics,
             visibility,
         }
@@ -322,7 +320,7 @@ impl<'a> FnSig<'a> {
     fn to_str(&self, context: &RewriteContext<'_>) -> String {
         let mut result = String::with_capacity(128);
         // Vis defaultness constness unsafety abi.
-        result.push_str(&*format_visibility(context, self.visibility));
+        result.push_str(&format_visibility(context, self.visibility));
         result.push_str(format_defaultness(self.defaultness));
         result.push_str(format_constness(self.constness));
         self.coroutine_marker
@@ -454,7 +452,7 @@ impl<'a> FmtVisitor<'a> {
         block: &ast::Block,
         inner_attrs: Option<&[ast::Attribute]>,
     ) -> Option<String> {
-        if fn_str.contains('\n') || inner_attrs.map_or(false, |a| !a.is_empty()) {
+        if fn_str.contains('\n') || inner_attrs.is_some_and(|a| !a.is_empty()) {
             return None;
         }
 
@@ -737,9 +735,7 @@ impl<'a> FmtVisitor<'a> {
                 }
                 (Const(ca), Const(cb)) => ca.ident.as_str().cmp(cb.ident.as_str()),
                 (MacCall(..), MacCall(..)) => Ordering::Equal,
-                (Fn(..), Fn(..)) | (Delegation, Delegation) => {
-                    a.span.lo().cmp(&b.span.lo())
-                }
+                (Fn(..), Fn(..)) | (Delegation, Delegation) => a.span.lo().cmp(&b.span.lo()),
                 (Type(ty), _) if is_type(&ty.ty) => Ordering::Less,
                 (_, Type(ty)) if is_type(&ty.ty) => Ordering::Greater,
                 (Type(..), _) => Ordering::Less,
@@ -757,7 +753,7 @@ impl<'a> FmtVisitor<'a> {
                 // different impl items.
                 if prev_kind
                     .as_ref()
-                    .map_or(false, |prev_kind| need_empty_line(prev_kind, &item.kind))
+                    .is_some_and(|prev_kind| need_empty_line(prev_kind, &item.kind))
                 {
                     self.push_str("\n");
                 }
@@ -826,19 +822,19 @@ pub(crate) fn format_impl(
 
     // If there is no where-clause, we may have missing comments between the trait name and
     // the opening brace.
-    if generics.where_clause.predicates.is_empty() {
-        if let Some(hi) = where_span_end {
-            match recover_missing_comment_in_span(
-                mk_sp(self_ty.span.hi(), hi),
-                Shape::indented(offset, context.config),
-                context,
-                last_line_width(&result, context.config.tab_spaces()),
-            ) {
-                Ok(ref missing_comment) if !missing_comment.is_empty() => {
-                    result.push_str(missing_comment);
-                }
-                _ => (),
+    if generics.where_clause.predicates.is_empty()
+        && let Some(hi) = where_span_end
+    {
+        match recover_missing_comment_in_span(
+            mk_sp(self_ty.span.hi(), hi),
+            Shape::indented(offset, context.config),
+            context,
+            last_line_width(&result, context.config.tab_spaces()),
+        ) {
+            Ok(ref missing_comment) if !missing_comment.is_empty() => {
+                result.push_str(missing_comment);
             }
+            _ => (),
         }
     }
 
@@ -1004,16 +1000,16 @@ fn format_impl_ref_and_type(
         + curly_brace_overhead;
     // 1 = space before the type.
     let budget = context.budget(used_space + 1);
-    if let Some(self_ty_str) = self_ty.rewrite(context, Shape::legacy(budget, offset)) {
-        if !self_ty_str.contains('\n') {
-            if of_trait.is_some() {
-                result.push_str(" for ");
-            } else {
-                result.push(' ');
-            }
-            result.push_str(&self_ty_str);
-            return Ok(result);
+    if let Some(self_ty_str) = self_ty.rewrite(context, Shape::legacy(budget, offset))
+        && !self_ty_str.contains('\n')
+    {
+        if of_trait.is_some() {
+            result.push_str(" for ");
+        } else {
+            result.push(' ');
         }
+        result.push_str(&self_ty_str);
+        return Ok(result);
     }
 
     // Couldn't fit the self type on a single line, put it on a new line.
@@ -1029,7 +1025,7 @@ fn format_impl_ref_and_type(
         IndentStyle::Visual => new_line_offset + trait_ref_overhead,
         IndentStyle::Block => new_line_offset,
     };
-    result.push_str(&*self_ty.rewrite_result(context, Shape::legacy(budget, type_offset))?);
+    result.push_str(&self_ty.rewrite_result(context, Shape::legacy(budget, type_offset))?);
     Ok(result)
 }
 
@@ -1043,10 +1039,10 @@ fn rewrite_trait_ref(
     // 1 = space between generics and trait_ref
     let used_space = 1 + polarity_str.len() + result_len;
     let shape = Shape::indented(offset + used_space, context.config);
-    if let Ok(trait_ref_str) = trait_ref.rewrite_result(context, shape) {
-        if !trait_ref_str.contains('\n') {
-            return Ok(format!(" {polarity_str}{trait_ref_str}"));
-        }
+    if let Ok(trait_ref_str) = trait_ref.rewrite_result(context, shape)
+        && !trait_ref_str.contains('\n')
+    {
+        return Ok(format!(" {polarity_str}{trait_ref_str}"));
     }
     // We could not make enough space for trait_ref, so put it on new line.
     let offset = offset.block_indent(context.config);
@@ -1235,7 +1231,7 @@ pub(crate) fn format_trait(
         let item_snippet = context.snippet(item.span);
         if let Some(lo) = item_snippet.find('/') {
             // 1 = `{`
-            let comment_hi = if generics.params.len() > 0 {
+            let comment_hi = if !generics.params.is_empty() {
                 generics.span.lo() - BytePos(1)
             } else {
                 body_lo - BytePos(1)
@@ -1679,7 +1675,6 @@ pub(crate) fn rewrite_type_alias<'a>(
     indent: Indent,
     span: Span,
 ) -> RewriteResult {
-
     let ast::TyAlias {
         defaultness,
         ident,
@@ -1741,17 +1736,17 @@ fn rewrite_ty<R: Rewrite>(
     // missing comment has to start after them, not after the generics.
     let mut span_end_before_where = generics.span.hi();
 
-    if let Some(bounds) = generic_bounds_opt {
-        if !bounds.is_empty() {
-            // 2 = `: `
-            let shape = Shape::indented(indent, context.config);
-            let shape = shape.offset_left(result.len() + 2, span)?;
-            let type_bounds = bounds
-                .rewrite_result(context, shape)
-                .map(|s| format!(": {}", s))?;
-            result.push_str(&type_bounds);
-            span_end_before_where = bounds.last().unwrap().span().hi();
-        }
+    if let Some(bounds) = generic_bounds_opt
+        && !bounds.is_empty()
+    {
+        // 2 = `: `
+        let shape = Shape::indented(indent, context.config);
+        let shape = shape.offset_left(result.len() + 2, span)?;
+        let type_bounds = bounds
+            .rewrite_result(context, shape)
+            .map(|s| format!(": {}", s))?;
+        result.push_str(&type_bounds);
+        span_end_before_where = bounds.last().unwrap().span().hi();
     }
 
     let where_budget = context.budget(last_line_width(&result, context.config.tab_spaces()));
@@ -1828,7 +1823,7 @@ fn rewrite_ty<R: Rewrite>(
         } else {
             shape
         };
-        rewrite_assign_rhs(context, lhs, &*ty, &RhsAssignKind::Ty, shape)?
+        rewrite_assign_rhs(context, lhs, ty, &RhsAssignKind::Ty, shape)?
     } else {
         result
     };
@@ -1837,7 +1832,7 @@ fn rewrite_ty<R: Rewrite>(
         let option = WhereClauseOption::new(true, WhereClauseSpace::Newline);
         let after_where_clause_str = rewrite_where_clause(
             context,
-            &after_where_clause,
+            after_where_clause,
             context.config.brace_style(),
             Shape::indented(indent, context.config),
             false,
@@ -1941,10 +1936,11 @@ pub(crate) fn rewrite_struct_field(
         .offset_left_opt(overhead + spacing.len())
         .and_then(|ty_shape| field.ty.rewrite_result(context, ty_shape).ok());
 
-    if let Some(ref ty) = orig_ty {
-        if !ty.contains('\n') && !contains_comment(context.snippet(missing_span)) {
-            return Ok(attr_prefix + &spacing + ty);
-        }
+    if let Some(ref ty) = orig_ty
+        && !ty.contains('\n')
+        && !contains_comment(context.snippet(missing_span))
+    {
+        return Ok(attr_prefix + &spacing + ty);
     }
 
     let is_prefix_empty = prefix.is_empty();
@@ -2059,7 +2055,7 @@ fn rewrite_static(
         .and_then(|g| {
             format_generics(
                 context,
-                &g,
+                g,
                 context.config.brace_style(),
                 BracePos::None,
                 offset,
@@ -2068,7 +2064,7 @@ fn rewrite_static(
                 offset.block_indent,
             )
         })
-        .map_or("".into(), |x| format!("{x}"));
+        .map_or("".into(), |x| x.to_string());
     let colon = colon_spaces(context.config);
     let mut prefix = format!(
         "{}{}{}{} {}{}{}{}",
@@ -2270,7 +2266,7 @@ impl Rewrite for ast::Param {
                 !has_multiple_attr_lines && !has_doc_comments,
             )?;
 
-            if !is_empty_infer(&*self.ty, self.pat.span) {
+            if !is_empty_infer(&self.ty, self.pat.span) {
                 let (before_comment, after_comment) =
                     get_missing_param_comments(context, self.pat.span, self.ty.span, shape);
                 result.push_str(&before_comment);
@@ -2373,14 +2369,14 @@ fn rewrite_explicit_self(
         }
         ast::SelfKind::Value(mutability) => format!("{}self", format_mutability(mutability)),
     };
-    Ok(combine_strs_with_missing_comments(
+    combine_strs_with_missing_comments(
         context,
         param_attrs,
         &self_str,
         span,
         shape,
         !has_multiple_attr_lines,
-    )?)
+    )
 }
 
 pub(crate) fn span_lo_for_param(param: &ast::Param) -> BytePos {
@@ -2452,7 +2448,7 @@ fn rewrite_fn_base(
     let generics_str = rewrite_generics(
         context,
         rewrite_ident(context, ident),
-        &fn_sig.generics,
+        fn_sig.generics,
         shape,
     )?;
     result.push_str(&generics_str);
@@ -2460,7 +2456,7 @@ fn rewrite_fn_base(
     let snuggle_angle_bracket = generics_str
         .lines()
         .last()
-        .map_or(false, |l| l.trim_start().len() == 1);
+        .is_some_and(|l| l.trim_start().len() == 1);
 
     // Note that the width and indent don't really matter, we'll re-layout the
     // return type later anyway.
@@ -2480,7 +2476,6 @@ fn rewrite_fn_base(
         fn_brace_style,
         multi_line_ret_str,
     );
-
 
     result.push('(');
     // Check if vertical layout was forced.
@@ -2543,7 +2538,7 @@ fn rewrite_fn_base(
         params_last_line_contains_comment = param_str
             .lines()
             .last()
-            .map_or(false, |last_line| last_line.contains("//"));
+            .is_some_and(|last_line| last_line.contains("//"));
 
         if context.config.style_edition() >= StyleEdition::Edition2024 {
             if params_last_line_contains_comment {
@@ -2652,10 +2647,10 @@ fn rewrite_fn_base(
             // Try to preserve the layout of the original snippet.
             let original_starts_with_newline = snippet
                 .find(|c| c != ' ')
-                .map_or(false, |i| starts_with_newline(&snippet[i..]));
+                .is_some_and(|i| starts_with_newline(&snippet[i..]));
             let original_ends_with_newline = snippet
                 .rfind(|c| c != ' ')
-                .map_or(false, |i| snippet[i..].ends_with('\n'));
+                .is_some_and(|i| snippet[i..].ends_with('\n'));
             let snippet = snippet.trim();
             if !snippet.is_empty() {
                 result.push(if original_starts_with_newline {
@@ -2689,7 +2684,7 @@ fn rewrite_fn_base(
     }
     let where_clause_str = rewrite_where_clause(
         context,
-        &where_clause,
+        where_clause,
         context.config.brace_style(),
         Shape::indented(indent, context.config),
         true,
@@ -2700,21 +2695,21 @@ fn rewrite_fn_base(
     )?;
     // If there are neither where-clause nor return type, we may be missing comments between
     // params and `{`.
-    if where_clause_str.is_empty() {
-        if let ast::FnRetTy::Default(ret_span) = fd.output {
-            match recover_missing_comment_in_span(
-                // from after the closing paren to right before block or semicolon
-                mk_sp(ret_span.lo(), span.hi()),
-                shape,
-                context,
-                last_line_width(&result, context.config.tab_spaces()),
-            ) {
-                Ok(ref missing_comment) if !missing_comment.is_empty() => {
-                    result.push_str(missing_comment);
-                    force_new_line_for_brace = true;
-                }
-                _ => (),
+    if where_clause_str.is_empty()
+        && let ast::FnRetTy::Default(ret_span) = fd.output
+    {
+        match recover_missing_comment_in_span(
+            // from after the closing paren to right before block or semicolon
+            mk_sp(ret_span.lo(), span.hi()),
+            shape,
+            context,
+            last_line_width(&result, context.config.tab_spaces()),
+        ) {
+            Ok(ref missing_comment) if !missing_comment.is_empty() => {
+                result.push_str(missing_comment);
+                force_new_line_for_brace = true;
             }
+            _ => (),
         }
     }
 
@@ -3361,7 +3356,7 @@ fn format_generics(
     // add missing comments
     let missed_line_comments = missed_comments
         .filter(|missed_comments| !missed_comments.is_empty())
-        .map_or(false, |missed_comments| {
+        .is_some_and(|missed_comments| {
             let is_block = is_last_comment_block(&missed_comments);
             let sep = if is_block { " " } else { "\n" };
             result.push_str(sep);
@@ -3525,7 +3520,7 @@ pub(crate) fn rewrite_mod(
     attrs_shape: Shape,
 ) -> RewriteResult {
     let mut result = String::with_capacity(32);
-    result.push_str(&*format_visibility(context, &item.vis));
+    result.push_str(&format_visibility(context, &item.vis));
     result.push_str("mod ");
     result.push_str(rewrite_ident(context, ident));
     result.push(';');

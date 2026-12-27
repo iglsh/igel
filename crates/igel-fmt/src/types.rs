@@ -2,7 +2,7 @@ use std::ops::Deref;
 
 use crate::syntax::ast::{self, FnRetTy, Mutability, Term};
 use crate::syntax::span::{BytePos, Span};
-use crate::syntax::symbol::{kw};
+use crate::syntax::symbol::kw;
 
 use crate::comment::{combine_strs_with_missing_comments, contains_comment};
 use crate::config::*;
@@ -324,7 +324,6 @@ fn format_function_type<T: Rewrite + Spanned>(
     context: &RewriteContext<'_>,
     shape: Shape,
 ) -> RewriteResult {
-
     let ty_shape = match context.config.indent_style() {
         // 4 = " -> "
         IndentStyle::Block => shape.offset_left(4, span)?,
@@ -354,7 +353,7 @@ fn format_function_type<T: Rewrite + Spanned>(
         Shape::legacy(budget, offset)
     };
 
-    let is_inputs_empty = inputs.len() == 0;
+    let is_inputs_empty = inputs.is_empty();
     let list_lo = context.snippet_provider.span_after(span, "(");
     let (list_str, tactic) = if is_inputs_empty {
         let tactic = get_tactics(&[], &output, shape);
@@ -367,9 +366,9 @@ fn format_function_type<T: Rewrite + Spanned>(
         let comment = if comment.starts_with("//") {
             format!(
                 "{}{}{}",
-                &list_shape.indent.to_string_with_newline(context.config),
+                list_shape.indent.to_string_with_newline(context.config),
                 comment,
-                &shape.block().indent.to_string_with_newline(context.config)
+                shape.block().indent.to_string_with_newline(context.config)
             )
         } else {
             comment.to_string()
@@ -491,14 +490,14 @@ impl Rewrite for ast::WherePredicate {
         let pred_start = self.span.lo();
         let line_len = last_line_width(&attrs_str, context.config.tab_spaces())
             + 1
-            + first_line_width(&pred_str);
+            + first_line_width(pred_str);
         if let Some(last_attr) = self.attrs.last().filter(|last_attr| {
             contains_comment(context.snippet(mk_sp(last_attr.span.hi(), pred_start)))
         }) {
             result = combine_strs_with_missing_comments(
                 context,
                 &result,
-                &pred_str,
+                pred_str,
                 mk_sp(last_attr.span.hi(), pred_start),
                 Shape {
                     width: shape.width.min(context.config.inline_attribute_width()),
@@ -517,7 +516,7 @@ impl Rewrite for ast::WherePredicate {
                     result.push(' ');
                 }
             }
-            result.push_str(&pred_str);
+            result.push_str(pred_str);
         }
 
         Ok(result)
@@ -665,17 +664,12 @@ impl Rewrite for ast::GenericParam {
         let mut result = self
             .attrs
             .rewrite_result(context, shape)
-            .unwrap_or(String::new());
+            .unwrap_or_default();
         let has_attrs = !result.is_empty();
 
         let mut param = String::with_capacity(128);
 
-        let param_start = if let ast::GenericParamKind::Const {
-            ty,
-            span,
-            default,
-        } = &self.kind
-        {
+        let param_start = if let ast::GenericParamKind::Const { ty, span, default } = &self.kind {
             param.push_str("const ");
             param.push_str(rewrite_ident(context, self.ident));
             param.push_str(": ");
@@ -831,7 +825,7 @@ impl Rewrite for ast::Ty {
                     Mutability::Not => "*const ",
                 };
 
-                rewrite_unary_prefix(context, prefix, &*ty, shape)
+                rewrite_unary_prefix(context, prefix, ty, shape)
             }
             ast::TyKind::Ref(ref lifetime, ref ty, mutbl)
             | ast::TyKind::PinnedRef(ref lifetime, ref ty, mutbl) => {
@@ -934,12 +928,11 @@ impl Rewrite for ast::Ty {
                 }
 
                 // 2 = ()
-                if let Some(sh) = shape.sub_width_opt(2) {
-                    if let Ok(ref s) = ty.rewrite_result(context, sh) {
-                        if !s.contains('\n') {
-                            return Ok(format!("({s})"));
-                        }
-                    }
+                if let Some(sh) = shape.sub_width_opt(2)
+                    && let Ok(ref s) = ty.rewrite_result(context, sh)
+                    && !s.contains('\n')
+                {
+                    return Ok(format!("({s})"));
                 }
 
                 let indent_str = shape.indent.to_string_with_newline(context.config);
@@ -1050,7 +1043,6 @@ fn rewrite_fn_ptr(
     context: &RewriteContext<'_>,
     shape: Shape,
 ) -> RewriteResult {
-
     let mut result = String::with_capacity(128);
 
     if let Some(ref lifetime_str) = rewrite_bound_params(context, shape, &fn_ptr.generic_params) {
@@ -1257,7 +1249,7 @@ fn join_bounds_inner(
     //       or the single item is of type `Trait`,
     //          and any of the internal arrays contains more than one item;
     let retry_with_force_newline = match context.config.style_edition() {
-        style_edition @ _ if style_edition <= StyleEdition::Edition2021 => {
+        style_edition if style_edition <= StyleEdition::Edition2021 => {
             !force_newline
                 && items.len() > 1
                 && (result.0.contains('\n') || result.0.len() > shape.width)
@@ -1291,7 +1283,7 @@ pub(crate) fn can_be_overflowed_type(
         ast::TyKind::Tup(..) => context.use_block_indent() && len == 1,
         ast::TyKind::Ref(_, ref ty, _)
         | ast::TyKind::PinnedRef(_, ref ty, _)
-        | ast::TyKind::Ptr(ref ty, _) => can_be_overflowed_type(context, &*ty, len),
+        | ast::TyKind::Ptr(ref ty, _) => can_be_overflowed_type(context, ty, len),
         _ => false,
     }
 }

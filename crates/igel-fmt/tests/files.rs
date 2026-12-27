@@ -55,7 +55,9 @@ fn follows_modules() {
     ]);
     let report = format(dir.path(), "src/lib.rs", true);
     assert!(!report.has_errors(), "{:?}", report.files);
-    for path in ["a/inner", "b/inner", "odd/name", "unix", "windows", "inline/d"] {
+    for path in [
+        "a/inner", "b/inner", "odd/name", "unix", "windows", "inline/d",
+    ] {
         assert_eq!(read(&dir, &format!("src/{path}.rs")), NICE, "{path}");
     }
     assert_eq!(read(&dir, "src/a.rs"), "mod inner;\n");
@@ -82,7 +84,11 @@ fn a_broken_file_does_not_stop_the_others() {
     let report = format(dir.path(), "lib.rs", true);
     let errors: Vec<_> = report.files.iter().flat_map(|file| &file.errors).collect();
     assert_eq!(errors.len(), 2, "{errors:?}");
-    assert!(errors.iter().any(|e| matches!(e, FileError::Module { line: 3, .. })));
+    assert!(
+        errors
+            .iter()
+            .any(|e| matches!(e, FileError::Module { line: 3, .. }))
+    );
     assert_eq!(read(&dir, "fine.rs"), NICE);
     assert_eq!(read(&dir, "broken.rs"), "fn {\n");
 }
@@ -93,7 +99,10 @@ fn the_nearest_configuration_applies() {
         ("lib.rs", "mod a;\nmod tabs;\n"),
         ("a.rs", "fn f() {\n  x\n}\n"),
         ("tabs/mod.rs", "fn f() {\n  x\n}\n"),
-        ("tabs/.rustfmt.toml", "hard_tabs = true\nwrap_comments = true\n"),
+        (
+            "tabs/.rustfmt.toml",
+            "hard_tabs = true\nwrap_comments = true\n",
+        ),
     ]);
     let report = format(dir.path(), "tabs/mod.rs", true);
     assert_eq!(read(&dir, "tabs/mod.rs"), "fn f() {\n\tx\n}\n");

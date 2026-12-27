@@ -1,8 +1,8 @@
 //! Format attributes and meta items.
 
 use crate::syntax::ast;
-use crate::syntax::span::{Span};
-use crate::syntax::symbol::{sym};
+use crate::syntax::span::Span;
+use crate::syntax::symbol::sym;
 
 use self::doc_comment::DocCommentFormatter;
 use crate::comment::{CommentStyle, contains_comment, rewrite_doc_comment};
@@ -154,7 +154,6 @@ fn format_derive(
         .ends_with_newline(false);
     let item_str = write_list(&all_items, &fmt).ok()?;
 
-
     // Determine if the result will be nested, i.e. if we're using the block
     // indent style and either the items are on multiple lines or we've exceeded
     // our budget to fit on a single line.
@@ -254,9 +253,7 @@ impl Rewrite for ast::MetaItemInner {
     fn rewrite_result(&self, context: &RewriteContext<'_>, shape: Shape) -> RewriteResult {
         match self {
             ast::MetaItemInner::MetaItem(meta_item) => meta_item.rewrite_result(context, shape),
-            ast::MetaItemInner::Lit(l) => {
-                rewrite_literal(context, l.lit, l.span, shape)
-            }
+            ast::MetaItemInner::Lit(l) => rewrite_literal(context, l.lit, l.span, shape),
         }
     }
 }
@@ -264,7 +261,7 @@ impl Rewrite for ast::MetaItemInner {
 fn has_newlines_before_after_comment(comment: &str) -> (&str, &str) {
     // Look at before and after comment and see if there are any empty lines.
     let comment_begin = comment.find('/');
-    let len = comment_begin.unwrap_or_else(|| comment.len());
+    let len = comment_begin.unwrap_or(comment.len());
     let mlb = count_newlines(&comment[..len]) > 1;
     let mla = if comment_begin.is_none() {
         mlb
@@ -348,25 +345,24 @@ impl Rewrite for ast::Attribute {
 
             if let Some(ref meta) = self.meta() {
                 // This attribute is possibly a doc attribute needing normalization to a doc comment
-                if context.config.normalize_doc_attributes() && meta.has_name(sym::doc) {
-                    if let Some(literal) = meta
+                if context.config.normalize_doc_attributes()
+                    && meta.has_name(sym::doc)
+                    && let Some(literal) = meta
                         .value()
                         .and_then(|lit| string_value(context.snippet(lit.span)))
-                    {
-                        let comment_style = match self.style {
-                            ast::AttrStyle::Inner => CommentStyle::Doc,
-                            ast::AttrStyle::Outer => CommentStyle::TripleSlash,
-                        };
+                {
+                    let comment_style = match self.style {
+                        ast::AttrStyle::Inner => CommentStyle::Doc,
+                        ast::AttrStyle::Outer => CommentStyle::TripleSlash,
+                    };
 
-                        let doc_comment_formatter =
-                            DocCommentFormatter::new(&literal, comment_style);
-                        let doc_comment = format!("{doc_comment_formatter}");
-                        return rewrite_doc_comment(
-                            &doc_comment,
-                            shape.comment(context.config),
-                            context.config,
-                        );
-                    }
+                    let doc_comment_formatter = DocCommentFormatter::new(&literal, comment_style);
+                    let doc_comment = format!("{doc_comment_formatter}");
+                    return rewrite_doc_comment(
+                        &doc_comment,
+                        shape.comment(context.config),
+                        context.config,
+                    );
                 }
 
                 // 1 = `[`
@@ -466,12 +462,12 @@ impl Rewrite for [ast::Attribute] {
                         0,
                     )?;
                     result.push_str(&comment);
-                    if let Some(next) = attrs.get(derives.len()) {
-                        if next.is_doc_comment() {
-                            let snippet = context.snippet(missing_span);
-                            let (_, mlb) = has_newlines_before_after_comment(snippet);
-                            result.push_str(mlb);
-                        }
+                    if let Some(next) = attrs.get(derives.len())
+                        && next.is_doc_comment()
+                    {
+                        let snippet = context.snippet(missing_span);
+                        let (_, mlb) = has_newlines_before_after_comment(snippet);
+                        result.push_str(mlb);
                     }
                     result.push('\n');
                     result.push_str(&shape.indent.to_string(context.config));
@@ -499,12 +495,12 @@ impl Rewrite for [ast::Attribute] {
                     0,
                 )?;
                 result.push_str(&comment);
-                if let Some(next) = attrs.get(1) {
-                    if next.is_doc_comment() {
-                        let snippet = context.snippet(missing_span);
-                        let (_, mlb) = has_newlines_before_after_comment(snippet);
-                        result.push_str(mlb);
-                    }
+                if let Some(next) = attrs.get(1)
+                    && next.is_doc_comment()
+                {
+                    let snippet = context.snippet(missing_span);
+                    let (_, mlb) = has_newlines_before_after_comment(snippet);
+                    result.push_str(mlb);
                 }
                 result.push('\n');
                 result.push_str(&shape.indent.to_string(context.config));

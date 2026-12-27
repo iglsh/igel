@@ -1,5 +1,5 @@
 use crate::syntax::ast;
-use crate::syntax::span::{Span};
+use crate::syntax::span::Span;
 
 use crate::comment::recover_comment_removed;
 use crate::config::StyleEdition;
@@ -120,7 +120,6 @@ fn format_stmt(
     expr_type: ExprType,
     is_last_expr: bool,
 ) -> RewriteResult {
-
     let result = match stmt.kind {
         ast::StmtKind::Let(ref local) => local.rewrite_result(context, shape),
         ast::StmtKind::Expr(ref ex) | ast::StmtKind::Semi(ref ex) => {

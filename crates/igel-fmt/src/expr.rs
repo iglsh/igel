@@ -1,10 +1,10 @@
 use std::borrow::Cow;
 use std::cmp::min;
 
-use crate::syntax::token::{Delimiter, Lit, LitKind};
 use crate::syntax::ast::{self, ForLoopKind, MatchKind};
-use crate::syntax::token;
 use crate::syntax::span::{BytePos, Span};
+use crate::syntax::token;
+use crate::syntax::token::{Delimiter, Lit, LitKind};
 
 use crate::chains::rewrite_chain;
 use crate::closures;
@@ -12,10 +12,10 @@ use crate::comment::{
     CharClasses, FindUncommented, combine_strs_with_missing_comments, contains_comment,
     recover_comment_removed, rewrite_comment, rewrite_missing_comment,
 };
-use crate::formatting::count_step;
-use crate::config::{Config, ControlBraceStyle, HexLiteralCase, IndentStyle, StyleEdition};
-use crate::config::{FloatLiteralTrailingZero};
+use crate::config::FloatLiteralTrailingZero;
 use crate::config::*;
+use crate::config::{Config, ControlBraceStyle, HexLiteralCase, IndentStyle, StyleEdition};
+use crate::formatting::count_step;
 use crate::lists::{
     ListFormatting, Separator, definitive_tactic, itemize_list, shape_for_tactic,
     struct_lit_formatting, struct_lit_shape, struct_lit_tactic, write_list,
@@ -91,7 +91,7 @@ pub(crate) fn format_expr(
     shape: Shape,
 ) -> RewriteResult {
     count_step(expr.span);
-    if contains_skip(&*expr.attrs) {
+    if contains_skip(&expr.attrs) {
         return Ok(context.snippet(expr.span()).to_owned());
     }
     let shape = if expr_type == ExprType::Statement && semicolon_for_expr(context, expr) {
@@ -316,9 +316,7 @@ pub(crate) fn format_expr(
             shape,
             SeparatorPlace::Front,
         ),
-        ast::ExprKind::Index(ref expr, ref index, _) => {
-            rewrite_index(&**expr, &**index, context, shape)
-        }
+        ast::ExprKind::Index(ref expr, ref index, _) => rewrite_index(expr, index, context, shape),
         ast::ExprKind::Repeat(ref expr, ref repeats) => rewrite_pair(
             &**expr,
             &*repeats.value,
@@ -467,7 +465,7 @@ fn rewrite_empty_block(
     }
 
     let label_str = rewrite_label(context, label);
-    if attrs.map_or(false, |a| !inner_attributes(a).is_empty()) {
+    if attrs.is_some_and(|a| !inner_attributes(a).is_empty()) {
         return None;
     }
 
@@ -621,11 +619,11 @@ fn rewrite_block_inner(
 
     let result_str =
         rewrite_block_with_visitor(context, &prefix, block, attrs, label, shape, true)?;
-    if allow_single_line && result_str.lines().count() <= 3 {
-        if let rw @ Ok(_) = rewrite_single_line_block(context, &prefix, block, attrs, label, shape)
-        {
-            return rw;
-        }
+    if allow_single_line
+        && result_str.lines().count() <= 3
+        && let rw @ Ok(_) = rewrite_single_line_block(context, &prefix, block, attrs, label, shape)
+    {
+        return rw;
     }
     Ok(result_str)
 }
@@ -914,7 +912,6 @@ impl<'a> ControlFlow<'a> {
         shape: Shape,
         offset: usize,
     ) -> RewriteResult {
-
         let cond_shape = shape.offset_left(offset, expr.span)?;
         if let Some(pat) = self.pat {
             let matcher = if self.matcher.is_empty() {
@@ -932,7 +929,7 @@ impl<'a> ControlFlow<'a> {
             let comments_span = mk_sp(comments_lo, expr.span.lo());
             return rewrite_assign_rhs_with_comments(
                 context,
-                &format!("{}{}{}", matcher, pat_string, self.connector),
+                format!("{}{}{}", matcher, pat_string, self.connector),
                 expr,
                 cond_shape,
                 &RhsAssignKind::Expr(&expr.kind, expr.span),
@@ -1051,10 +1048,10 @@ impl<'a> ControlFlow<'a> {
         if self.allow_single_line && context.config.single_line_if_else_max_width() > 0 {
             let trial = self.rewrite_single_line(&pat_expr_string, context, shape.width);
 
-            if let Some(cond_str) = trial {
-                if cond_str.len() <= context.config.single_line_if_else_max_width() {
-                    return Ok((cond_str, 0));
-                }
+            if let Some(cond_str) = trial
+                && cond_str.len() <= context.config.single_line_if_else_max_width()
+            {
+                return Ok((cond_str, 0));
             }
         }
 
@@ -1067,14 +1064,12 @@ impl<'a> ControlFlow<'a> {
         // `for event in event`
         let between_kwd_cond = mk_sp(
             after_kwd,
-            if self.pat.is_none() {
-                cond_span.lo()
-            } else if self.matcher.is_empty() {
-                self.pat.unwrap().span.lo()
-            } else {
-                context
+            match self.pat {
+                None => cond_span.lo(),
+                Some(pat) if self.matcher.is_empty() => pat.span.lo(),
+                Some(_) => context
                     .snippet_provider
-                    .span_before(self.span, self.matcher.trim())
+                    .span_before(self.span, self.matcher.trim()),
             },
         );
 
@@ -1173,7 +1168,6 @@ impl<'a> Rewrite for ControlFlow<'a> {
     }
 
     fn rewrite_result(&self, context: &RewriteContext<'_>, shape: Shape) -> RewriteResult {
-
         let alt_block_sep = &shape.indent.to_string_with_newline(context.config);
         let (cond_str, used_width) = self.rewrite_cond(context, shape, alt_block_sep)?;
         // If `used_width` is 0, it indicates that whole control flow is written in a single line.
@@ -1293,7 +1287,7 @@ pub(crate) fn is_simple_block(
     block.stmts.len() == 1
         && stmt_is_expr(&block.stmts[0])
         && !block_contains_comment(context, block)
-        && attrs.map_or(true, |a| a.is_empty())
+        && attrs.is_none_or(|a| a.is_empty())
 }
 
 /// Checks whether a block contains at most one statement or expression, and no
@@ -1305,7 +1299,7 @@ pub(crate) fn is_simple_block_stmt(
 ) -> bool {
     block.stmts.len() <= 1
         && !block_contains_comment(context, block)
-        && attrs.map_or(true, |a| a.is_empty())
+        && attrs.is_none_or(|a| a.is_empty())
 }
 
 fn block_has_statements(block: &ast::Block) -> bool {
@@ -1324,7 +1318,7 @@ pub(crate) fn is_empty_block(
 ) -> bool {
     !block_has_statements(block)
         && !block_contains_comment(context, block)
-        && attrs.map_or(true, |a| inner_attributes(a).is_empty())
+        && attrs.is_none_or(|a| inner_attributes(a).is_empty())
 }
 
 pub(crate) fn stmt_is_expr(stmt: &ast::Stmt) -> bool {
@@ -1352,8 +1346,7 @@ pub(crate) fn rewrite_literal(
         | token::LitKind::Char
         | token::LitKind::CStr
         | token::LitKind::CStrRaw(_)
-        | token::LitKind::StrRaw(_)
- => {
+        | token::LitKind::StrRaw(_) => {
             // token::LitKind::Bool is true or false
             // token::LitKind::Byte is b''
             // token::LitKind::ByteStr is b""
@@ -1558,7 +1551,7 @@ pub(crate) fn is_simple_expr(expr: &ast::Expr) -> bool {
         | ast::ExprKind::Unary(_, ref expr) => is_simple_expr(expr),
         ast::ExprKind::Index(ref lhs, ref rhs, _) => is_simple_expr(lhs) && is_simple_expr(rhs),
         ast::ExprKind::Repeat(ref lhs, ref rhs) => {
-            is_simple_expr(lhs) && is_simple_expr(&*rhs.value)
+            is_simple_expr(lhs) && is_simple_expr(&rhs.value)
         }
         _ => false,
     }
@@ -1659,7 +1652,6 @@ pub(crate) fn rewrite_paren(
     shape: Shape,
     mut span: Span,
 ) -> RewriteResult {
-
     // Extract comments within parens.
     let mut pre_span;
     let mut post_span;
@@ -1674,16 +1666,15 @@ pub(crate) fn rewrite_paren(
         post_comment = rewrite_missing_comment(post_span, shape, context)?;
 
         // Remove nested parens if there are no comments and no attributes.
-        if let ast::ExprKind::Paren(ref subsubexpr) = subexpr.kind {
-            if remove_nested_parens
-                && pre_comment.is_empty()
-                && post_comment.is_empty()
-                && subexpr.attrs.is_empty()
-            {
-                span = subexpr.span;
-                subexpr = subsubexpr;
-                continue;
-            }
+        if let ast::ExprKind::Paren(ref subsubexpr) = subexpr.kind
+            && remove_nested_parens
+            && pre_comment.is_empty()
+            && post_comment.is_empty()
+            && subexpr.attrs.is_empty()
+        {
+            span = subexpr.span;
+            subexpr = subsubexpr;
+            continue;
         }
 
         break;
@@ -1798,17 +1789,16 @@ fn struct_lit_can_be_aligned(fields: &[ast::ExprField], has_base: bool) -> bool 
     !has_base && fields.iter().all(|field| !field.is_shorthand)
 }
 
-fn rewrite_struct_lit<'a>(
+fn rewrite_struct_lit(
     context: &RewriteContext<'_>,
     path: &ast::Path,
     qself: &Option<Box<ast::QSelf>>,
-    fields: &'a [ast::ExprField],
+    fields: &[ast::ExprField],
     struct_rest: &ast::StructRest,
     attrs: &[ast::Attribute],
     span: Span,
     shape: Shape,
 ) -> RewriteResult {
-
     enum StructLitField<'a> {
         Regular(&'a ast::ExprField),
         Base(&'a ast::Expr),
@@ -1845,14 +1835,14 @@ fn rewrite_struct_lit<'a>(
         )
         .unknown_error()?
     } else {
-        let field_iter = fields.iter().map(StructLitField::Regular).chain(
-            match struct_rest {
-                ast::StructRest::Base(expr) => Some(StructLitField::Base(&**expr)),
+        let field_iter = fields
+            .iter()
+            .map(StructLitField::Regular)
+            .chain(match struct_rest {
+                ast::StructRest::Base(expr) => Some(StructLitField::Base(expr)),
                 ast::StructRest::Rest(span) => Some(StructLitField::Rest(*span)),
                 ast::StructRest::None => None,
-            }
-            .into_iter(),
-        );
+            });
 
         let span_lo = |item: &StructLitField<'_>| match *item {
             StructLitField::Regular(field) => field.span().lo(),
@@ -2367,7 +2357,7 @@ fn choose_rhs<R: Rewrite>(
             match (orig_rhs, new_rhs) {
                 (Ok(ref orig_rhs), Ok(ref new_rhs))
                     if !filtered_str_fits(
-                        &new_rhs,
+                        new_rhs,
                         context.config.max_width(),
                         context.config.tab_spaces(),
                         new_shape,
@@ -2511,22 +2501,22 @@ mod test {
     #[test]
     fn test_last_line_offsetted() {
         let lines = "one\n    two";
-        assert_eq!(last_line_offsetted(2, lines), true);
-        assert_eq!(last_line_offsetted(4, lines), false);
-        assert_eq!(last_line_offsetted(6, lines), false);
+        assert!(last_line_offsetted(2, lines));
+        assert!(!last_line_offsetted(4, lines));
+        assert!(!last_line_offsetted(6, lines));
 
         let lines = "one    two";
-        assert_eq!(last_line_offsetted(2, lines), false);
-        assert_eq!(last_line_offsetted(0, lines), false);
+        assert!(!last_line_offsetted(2, lines));
+        assert!(!last_line_offsetted(0, lines));
 
         let lines = "\ntwo";
-        assert_eq!(last_line_offsetted(2, lines), false);
-        assert_eq!(last_line_offsetted(0, lines), false);
+        assert!(!last_line_offsetted(2, lines));
+        assert!(!last_line_offsetted(0, lines));
 
         let lines = "one\n    two      three";
-        assert_eq!(last_line_offsetted(2, lines), true);
+        assert!(last_line_offsetted(2, lines));
         let lines = "one\n two      three";
-        assert_eq!(last_line_offsetted(2, lines), false);
+        assert!(!last_line_offsetted(2, lines));
     }
 
     #[test]

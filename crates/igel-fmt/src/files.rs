@@ -224,7 +224,10 @@ pub fn format_files(entries: &[Entry], write: bool) -> Report {
         Err(_) => format_groups(),
     }
 
-    let mut files = run.reports.into_inner().unwrap_or_else(PoisonError::into_inner);
+    let mut files = run
+        .reports
+        .into_inner()
+        .unwrap_or_else(PoisonError::into_inner);
     files.sort_by(|a, b| a.path.cmp(&b.path));
     Report {
         files,
@@ -260,12 +263,7 @@ impl Run {
         seen.insert(path.to_path_buf())
     }
 
-    fn spawn_entry<'a>(
-        &'a self,
-        scope: &rayon::Scope<'a>,
-        path: PathBuf,
-        config: &'a Arc<Config>,
-    ) {
+    fn spawn_entry<'a>(&'a self, scope: &rayon::Scope<'a>, path: PathBuf, config: &'a Arc<Config>) {
         scope.spawn(move |scope| {
             let directory = Directory::of_entry(&path);
             self.format(scope, ModuleFile { path, directory }, config, None);

@@ -179,8 +179,8 @@ pub(crate) fn rewrite_with_alignment<T: AlignedItem>(
             "{}{}\n{}{}",
             result,
             spaces,
-            &shape.indent.to_string(context.config),
-            &rest_str
+            shape.indent.to_string(context.config),
+            rest_str
         ))
     }
 }
@@ -287,11 +287,7 @@ fn group_aligned_items<T: AlignedItem>(
             .skip(1)
             .collect::<Vec<_>>()
             .join("\n");
-        let has_blank_line = snippet
-            .lines()
-            .rev()
-            .skip(1)
-            .any(|l| l.trim().is_empty());
+        let has_blank_line = snippet.lines().rev().skip(1).any(|l| l.trim().is_empty());
         if has_blank_line {
             return ("\n", index);
         }

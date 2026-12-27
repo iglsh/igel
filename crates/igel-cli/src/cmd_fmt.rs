@@ -83,7 +83,9 @@ fn targets_of_packages(args: &FmtArgs) -> Result<Vec<(PathBuf, Option<Edition>)>
             .chain(&manifest.example)
             .chain(&manifest.test)
             .chain(&manifest.bench);
-        let paths = lib.into_iter().chain(others.filter_map(|t| t.path.as_deref()));
+        let paths = lib
+            .into_iter()
+            .chain(others.filter_map(|t| t.path.as_deref()));
         let package = manifest.package.as_ref();
         let build_script = package.and_then(|p| p.resolve_build_script(&member.dir));
         let mut paths: Vec<PathBuf> = paths
@@ -288,7 +290,11 @@ fn run_rustfmt(args: &FmtArgs, targets: Vec<(Option<PathBuf>, Option<Edition>)>)
         bail!("some files are not formatted (run `igl fmt` to fix)");
     }
     if !is_stdin {
-        ui::summary(if args.check { "formatting OK" } else { "formatted" });
+        ui::summary(if args.check {
+            "formatting OK"
+        } else {
+            "formatted"
+        });
     }
     Ok(())
 }

@@ -216,15 +216,13 @@ fn rewrite_match_arms(
     .with_max_width(context.config);
 
     let arm_len = arms.len();
-    let is_last_iter = repeat(false)
-        .take(arm_len.saturating_sub(1))
-        .chain(repeat(true));
+    let is_last_iter = std::iter::repeat_n(false, arm_len.saturating_sub(1)).chain(repeat(true));
     let beginning_verts = collect_beginning_verts(context, arms);
     let items = itemize_list(
         context.snippet_provider,
         arms.iter()
             .zip(is_last_iter)
-            .zip(beginning_verts.into_iter())
+            .zip(beginning_verts)
             .map(|((arm, is_last), beginning_vert)| ArmWrapper::new(arm, is_last, beginning_vert)),
         "}",
         "|",
@@ -330,10 +328,10 @@ fn rewrite_match_arm(
 }
 
 fn stmt_is_expr_mac(stmt: &ast::Stmt) -> bool {
-    if let ast::StmtKind::Expr(expr) = &stmt.kind {
-        if let ast::ExprKind::MacCall(_) = &expr.kind {
-            return true;
-        }
+    if let ast::StmtKind::Expr(expr) = &stmt.kind
+        && let ast::ExprKind::MacCall(_) = &expr.kind
+    {
+        return true;
     }
     false
 }
@@ -350,7 +348,7 @@ fn block_can_be_flattened<'a>(
                 && is_simple_block(context, block, Some(&expr.attrs))
                 && !stmt_is_expr_mac(&block.stmts[0]) =>
         {
-            Some(&*block)
+            Some(block)
         }
         _ => None,
     }
@@ -378,24 +376,24 @@ fn flatten_arm_body<'a>(
             } else {
                 let cond_becomes_multi_line = opt_shape
                     .and_then(|shape| rewrite_cond(context, expr, shape))
-                    .map_or(false, |cond| cond.contains('\n'));
+                    .is_some_and(|cond| cond.contains('\n'));
                 if cond_becomes_multi_line {
-                    (false, &*body)
+                    (false, body)
                 } else {
-                    (can_extend(expr), &*expr)
+                    (can_extend(expr), expr)
                 }
             }
         } else {
-            (false, &*body)
+            (false, body)
         }
     } else {
-        (can_extend(body), &*body)
+        (can_extend(body), body)
     }
 }
 
 pub(crate) fn rewrite_match_body(
     context: &RewriteContext<'_>,
-    body: &Box<ast::Expr>,
+    body: &ast::Expr,
     pats_str: &str,
     shape: Shape,
     has_guard: bool,
@@ -583,14 +581,12 @@ fn rewrite_guard(
         let cond_shape = shape
             .offset_left_opt(pattern_width + 4)
             .and_then(|s| s.sub_width_opt(5));
-        if !multiline_pattern {
-            if let Some(cond_shape) = cond_shape {
-                if let Ok(cond_str) = guard.cond.rewrite_result(context, cond_shape) {
-                    if !cond_str.contains('\n') || pattern_width <= context.config.tab_spaces() {
-                        return Ok(format!(" if {cond_str}"));
-                    }
-                }
-            }
+        if !multiline_pattern
+            && let Some(cond_shape) = cond_shape
+            && let Ok(cond_str) = guard.cond.rewrite_result(context, cond_shape)
+            && (!cond_str.contains('\n') || pattern_width <= context.config.tab_spaces())
+        {
+            return Ok(format!(" if {cond_str}"));
         }
 
         // Not enough space to put the guard after the pattern, try a newline.

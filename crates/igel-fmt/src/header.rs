@@ -8,8 +8,8 @@
 use std::borrow::Cow;
 
 use crate::syntax::ast;
-use crate::syntax::span::{Span};
-use crate::syntax::symbol::{Ident};
+use crate::syntax::span::Span;
+use crate::syntax::symbol::Ident;
 
 use crate::comment::{combine_strs_with_missing_comments, contains_comment};
 use crate::rewrite::RewriteContext;
@@ -48,7 +48,7 @@ pub(crate) fn format_header(
                 shape,
                 true,
             )
-            .unwrap_or_else(|_| format!("{} {}", &result, part.snippet))
+            .unwrap_or_else(|_| format!("{} {}", result, part.snippet))
         };
         span = part.span;
     }

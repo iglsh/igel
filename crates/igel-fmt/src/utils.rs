@@ -1,12 +1,12 @@
 use std::borrow::Cow;
 
 use crate::syntax::ast::{
-    self, Attribute, MetaItem, MetaItemInner, MetaItemKind,
-    Path, RestrictionKind, Visibility, VisibilityKind,
+    self, Attribute, MetaItem, MetaItemInner, MetaItemKind, Path, RestrictionKind, Visibility,
+    VisibilityKind,
 };
 use crate::syntax::pretty as pprust;
-use crate::syntax::symbol::{Ident};
 use crate::syntax::span::{BytePos, Span};
+use crate::syntax::symbol::Ident;
 use crate::syntax::symbol::{Symbol, sym};
 use unicode_width::UnicodeWidthStr;
 
@@ -96,10 +96,7 @@ fn format_restriction(
 ) -> String {
     match restriction {
         RestrictionKind::Unrestricted => String::new(),
-        RestrictionKind::Restricted {
-            path,
-            shorthand,
-        } => {
+        RestrictionKind::Restricted { path, shorthand } => {
             let Path { ref segments, .. } = **path;
             let mut segments_iter = segments.iter().map(|seg| rewrite_ident(context, seg.ident));
             if path.is_global() && segments_iter.next().is_none() {
@@ -239,12 +236,12 @@ pub(crate) fn is_single_line(s: &str) -> bool {
 
 #[inline]
 pub(crate) fn first_line_contains_single_line_comment(s: &str) -> bool {
-    s.lines().next().map_or(false, |l| l.contains("//"))
+    s.lines().next().is_some_and(|l| l.contains("//"))
 }
 
 #[inline]
 pub(crate) fn last_line_contains_single_line_comment(s: &str) -> bool {
-    s.lines().last().map_or(false, |l| l.contains("//"))
+    s.lines().last().is_some_and(|l| l.contains("//"))
 }
 
 #[inline]
@@ -255,13 +252,13 @@ pub(crate) fn is_attributes_extendable(attrs_str: &str) -> bool {
 /// The width of the first line in s.
 #[inline]
 pub(crate) fn first_line_width(s: &str) -> usize {
-    unicode_str_width(s.splitn(2, '\n').next().unwrap_or(""))
+    unicode_str_width(s.split('\n').next().unwrap_or(""))
 }
 
 /// The width of the last line in s.
 #[inline]
 pub(crate) fn last_line_width(s: &str, tab_spaces: usize) -> usize {
-    let last_line = s.rsplitn(2, '\n').next().unwrap_or("");
+    let last_line = s.rsplit('\n').next().unwrap_or("");
     let (prefix_width, prefix_end) = get_prefix_space_width_and_end(last_line, tab_spaces);
     prefix_width + unicode_str_width(&last_line[prefix_end..])
 }
@@ -473,7 +470,7 @@ pub(crate) fn starts_with_newline(s: &str) -> bool {
 
 #[inline]
 pub(crate) fn first_line_ends_with(s: &str, c: char) -> bool {
-    s.lines().next().map_or(false, |l| l.ends_with(c))
+    s.lines().next().is_some_and(|l| l.ends_with(c))
 }
 
 // States whether an expression's last line exclusively consists of closing
@@ -499,7 +496,9 @@ pub(crate) fn is_block_expr(context: &RewriteContext<'_>, expr: &ast::Expr, repr
         | ast::ExprKind::Index(_, ref expr, _)
         | ast::ExprKind::Unary(_, ref expr)
         | ast::ExprKind::Try(ref expr)
-        | ast::ExprKind::Yield(ast::YieldKind::Prefix(Some(ref expr))) => is_block_expr(context, expr, repr),
+        | ast::ExprKind::Yield(ast::YieldKind::Prefix(Some(ref expr))) => {
+            is_block_expr(context, expr, repr)
+        }
         ast::ExprKind::Closure(ref closure) => is_block_expr(context, &closure.body, repr),
         // This can only be a string lit
         ast::ExprKind::Lit(_) => {

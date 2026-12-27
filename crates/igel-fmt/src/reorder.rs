@@ -9,8 +9,8 @@
 use std::cmp::Ordering;
 
 use crate::syntax::ast;
-use crate::syntax::span::{Span};
-use crate::syntax::symbol::{sym};
+use crate::syntax::span::Span;
+use crate::syntax::symbol::sym;
 
 use crate::config::StyleEdition;
 use crate::config::{Config, GroupImportsTactic};
@@ -151,10 +151,7 @@ fn rewrite_reorderable_or_regroupable_items(
                         .map(|use_tree| {
                             let item = use_tree.rewrite_top_level(context, nested_shape);
                             if let Some(list_item) = use_tree.list_item {
-                                ListItem {
-                                    item: item,
-                                    ..list_item
-                                }
+                                ListItem { item, ..list_item }
                             } else {
                                 ListItem::from_item(item)
                             }
@@ -277,7 +274,7 @@ impl ReorderableItemKind {
     }
 }
 
-impl<'b, 'a: 'b> FmtVisitor<'a> {
+impl FmtVisitor<'_> {
     /// Format items with the same item kind and reorder them, regroup them, or
     /// both. If `in_group` is `true`, then the items separated by an empty line
     /// will not be reordered together.
@@ -291,7 +288,7 @@ impl<'b, 'a: 'b> FmtVisitor<'a> {
         let item_length = items
             .iter()
             .take_while(|ppi| {
-                item_kind.is_same_item_kind(&***ppi)
+                item_kind.is_same_item_kind(ppi)
                     && (!in_group || {
                         let current = self.snippet_provider.lookup_line_range(ppi.span());
                         let in_same_group = current.lo < last.hi + 2;

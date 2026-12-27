@@ -3,10 +3,10 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use crate::syntax::span::{Span};
+use crate::syntax::span::Span;
 
-use crate::formatting::FormatReport;
 use crate::config::{Config, IndentStyle};
+use crate::formatting::FormatReport;
 use crate::shape::Shape;
 use crate::skip::SkipContext;
 use crate::source_map::SnippetProvider;
@@ -40,9 +40,15 @@ pub(crate) enum MacroErrorKind {
 pub(crate) enum RewriteError {
     SkipFormatting,
 
-    ExceedsMaxWidth { configured_width: usize, span: Span },
+    ExceedsMaxWidth {
+        configured_width: usize,
+        span: Span,
+    },
 
-    MacroFailure { kind: MacroErrorKind, span: Span },
+    MacroFailure {
+        kind: MacroErrorKind,
+        span: Span,
+    },
 
     /// Format failure that does not fit to above categories.
     Unknown,
@@ -71,21 +77,18 @@ pub(crate) trait RewriteErrorExt<T> {
 
 impl<T> RewriteErrorExt<T> for Option<T> {
     fn max_width_error(self, width: usize, span: Span) -> Result<T, RewriteError> {
-        self.ok_or_else(|| RewriteError::ExceedsMaxWidth {
+        self.ok_or(RewriteError::ExceedsMaxWidth {
             configured_width: width,
-            span: span,
+            span,
         })
     }
 
     fn macro_error(self, kind: MacroErrorKind, span: Span) -> Result<T, RewriteError> {
-        self.ok_or_else(|| RewriteError::MacroFailure {
-            kind: kind,
-            span: span,
-        })
+        self.ok_or(RewriteError::MacroFailure { kind, span })
     }
 
     fn unknown_error(self) -> Result<T, RewriteError> {
-        self.ok_or_else(|| RewriteError::Unknown)
+        self.ok_or(RewriteError::Unknown)
     }
 }
 

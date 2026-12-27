@@ -105,10 +105,10 @@ fn get_skip_names(kind: &str, attrs: &[ast::Attribute]) -> Vec<String> {
     for attr in attrs {
         // crate::syntax::ast::Path is implemented partialEq
         // but it is designed for segments.len() == 1
-        if let ast::AttrKind::Normal(normal) = &attr.kind {
-            if pprust::path_to_string(&normal.path) != path {
-                continue;
-            }
+        if let ast::AttrKind::Normal(normal) = &attr.kind
+            && pprust::path_to_string(&normal.path) != path
+        {
+            continue;
         }
 
         if let Some(list) = attr.meta_item_list() {
@@ -116,7 +116,8 @@ fn get_skip_names(kind: &str, attrs: &[ast::Attribute]) -> Vec<String> {
                 if let Some(name) = meta_item_inner
                     .meta_item()
                     .and_then(|m| m.path.segments.first())
-                    .map(|s| s.ident) {
+                    .map(|s| s.ident)
+                {
                     skip_names.push(name.to_string());
                 }
             }

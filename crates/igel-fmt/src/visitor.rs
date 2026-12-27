@@ -3,17 +3,18 @@ use std::rc::Rc;
 
 use crate::syntax::ast;
 use crate::syntax::span::{BytePos, Span};
+use crate::syntax::symbol::Ident;
 use crate::syntax::token::Delimiter;
-use crate::syntax::symbol::{Ident};
 
 use crate::attr::*;
 use crate::comment::{
     CodeCharKind, CommentCodeSlices, contains_comment, recover_comment_removed, rewrite_comment,
 };
 use crate::config::{BraceStyle, Config, StyleEdition};
+use crate::formatting::{FormatReport, Warning};
 use crate::items::{
-    FnBraceStyle, FnSig, StaticParts, StructParts, format_impl, format_trait,
-    format_trait_alias, is_mod_decl, is_use_item, rewrite_extern_crate, rewrite_type_alias,
+    FnBraceStyle, FnSig, StaticParts, StructParts, format_impl, format_trait, format_trait_alias,
+    is_mod_decl, is_use_item, rewrite_extern_crate, rewrite_type_alias,
 };
 use crate::macros::{MacroPosition, macro_style, rewrite_macro, rewrite_macro_def};
 use crate::rewrite::{Rewrite, RewriteContext};
@@ -26,7 +27,6 @@ use crate::utils::{
     self, contains_skip, count_newlines, depr_skip_annotation, format_safety, inner_attributes,
     last_line_width, mk_sp, ptr_vec_to_ref_vec, rewrite_ident, starts_with_newline,
 };
-use crate::formatting::{FormatReport, Warning};
 
 pub(crate) struct FmtVisitor<'a> {
     parent_context: Option<&'a RewriteContext<'a>>,
@@ -50,10 +50,10 @@ pub(crate) struct FmtVisitor<'a> {
 
 impl<'a> Drop for FmtVisitor<'a> {
     fn drop(&mut self) {
-        if let Some(ctx) = self.parent_context {
-            if self.macro_rewrite_failure {
-                ctx.macro_rewrite_failure.replace(true);
-            }
+        if let Some(ctx) = self.parent_context
+            && self.macro_rewrite_failure
+        {
+            ctx.macro_rewrite_failure.replace(true);
         }
     }
 }
@@ -72,7 +72,6 @@ impl<'b, 'a: 'b> FmtVisitor<'a> {
     }
 
     fn visit_stmt(&mut self, stmt: &Stmt<'_>, include_empty_semi: bool) {
-
         // Preserve original source snippet if the statement isn't in the selected file lines.
 
         if stmt.is_empty() {
@@ -81,7 +80,7 @@ impl<'b, 'a: 'b> FmtVisitor<'a> {
             let snippet = self.snippet(mk_sp(self.last_pos, stmt.span().lo()));
             let original_starts_with_newline = snippet
                 .find(|c| c != ' ')
-                .map_or(false, |i| starts_with_newline(&snippet[i..]));
+                .is_some_and(|i| starts_with_newline(&snippet[i..]));
             let snippet = snippet.trim();
             if !snippet.is_empty() {
                 // FIXME(calebcartwright 2021-01-03) - This exists strictly to maintain legacy
@@ -174,7 +173,6 @@ impl<'b, 'a: 'b> FmtVisitor<'a> {
         inner_attrs: Option<&[ast::Attribute]>,
         has_braces: bool,
     ) {
-
         // Check if this block has braces.
         let brace_compensation = BytePos(if has_braces { 1 } else { 0 });
 
@@ -190,10 +188,10 @@ impl<'b, 'a: 'b> FmtVisitor<'a> {
 
         self.walk_block_stmts(b);
 
-        if let Some(stmt) = b.stmts.last() {
-            if self.add_semi_on_last_block_stmt(stmt) {
-                self.push_str(";");
-            }
+        if let Some(stmt) = b.stmts.last()
+            && self.add_semi_on_last_block_stmt(stmt)
+        {
+            self.push_str(";");
         }
 
         let missing_span = self.next_span(b.span.hi() - brace_compensation);
@@ -217,7 +215,7 @@ impl<'b, 'a: 'b> FmtVisitor<'a> {
         let comment_snippet = self.snippet(span);
 
         let align_to_right = if unindent_comment && contains_comment(comment_snippet) {
-            let first_lines = comment_snippet.splitn(2, '/').next().unwrap_or("");
+            let first_lines = comment_snippet.split('/').next().unwrap_or("");
             last_line_width(first_lines, config.tab_spaces())
                 > last_line_width(comment_snippet, config.tab_spaces())
         } else {
@@ -225,8 +223,6 @@ impl<'b, 'a: 'b> FmtVisitor<'a> {
         };
 
         for (kind, offset, sub_slice) in CommentCodeSlices::new(comment_snippet) {
-
-
             match kind {
                 CodeCharKind::Comment => {
                     if !unindented && unindent_comment && !align_to_right {
@@ -247,7 +243,7 @@ impl<'b, 'a: 'b> FmtVisitor<'a> {
                         // block's last line
                         match sub_slice.find('\n') {
                             None => {
-                                self.push_str(&sub_slice);
+                                self.push_str(sub_slice);
                             }
                             Some(offset) if offset + 1 == sub_slice.len() => {
                                 self.push_str(&sub_slice[..offset]);
@@ -290,14 +286,14 @@ impl<'b, 'a: 'b> FmtVisitor<'a> {
                             self.push_str(&self.block_indent.to_string_with_newline(config));
                         }
 
-                        let comment_str = rewrite_comment(&sub_slice, false, comment_shape, config);
+                        let comment_str = rewrite_comment(sub_slice, false, comment_shape, config);
                         match comment_str {
                             Ok(ref s) => self.push_str(s),
-                            Err(_) => self.push_str(&sub_slice),
+                            Err(_) => self.push_str(sub_slice),
                         }
                     }
                 }
-                CodeCharKind::Normal if skip_normal(&sub_slice) => {
+                CodeCharKind::Normal if skip_normal(sub_slice) => {
                     extra_newline = prev_ends_with_newline && sub_slice.contains('\n');
                     continue;
                 }
@@ -366,7 +362,6 @@ impl<'b, 'a: 'b> FmtVisitor<'a> {
     }
 
     pub(crate) fn visit_item(&mut self, item: &ast::Item) {
-
         // This is where we bail out if there is a skip attribute. This is only
         // complex in the module case. It is complex because the module could be
         // in a separate file and there might be attributes in both files, but
@@ -467,10 +462,7 @@ impl<'b, 'a: 'b> FmtVisitor<'a> {
                 ast::ItemKind::Static(..) | ast::ItemKind::Const(..) => {
                     self.visit_static(&StaticParts::from_item(item));
                 }
-                ast::ItemKind::ConstBlock(ast::ConstBlockItem {
-                    span,
-                    ref block,
-                }) => {
+                ast::ItemKind::ConstBlock(ast::ConstBlockItem { span, ref block }) => {
                     let context = &self.get_context();
                     let offset = self.block_indent;
                     self.push_rewrite(
@@ -542,20 +534,9 @@ impl<'b, 'a: 'b> FmtVisitor<'a> {
         self.skip_context = skip_context_saved;
     }
 
-    fn visit_ty_alias_kind(
-        &mut self,
-        ty_kind: &ast::TyAlias,
-        vis: &ast::Visibility,
-        span: Span,
-    ) {
-        let rewrite = rewrite_type_alias(
-            ty_kind,
-            vis,
-            &self.get_context(),
-            self.block_indent,
-            span,
-        )
-        .ok();
+    fn visit_ty_alias_kind(&mut self, ty_kind: &ast::TyAlias, vis: &ast::Visibility, span: Span) {
+        let rewrite =
+            rewrite_type_alias(ty_kind, vis, &self.get_context(), self.block_indent, span).ok();
         self.push_rewrite(span, rewrite);
     }
 
@@ -613,7 +594,6 @@ impl<'b, 'a: 'b> FmtVisitor<'a> {
     }
 
     fn visit_mac(&mut self, mac: &ast::MacCall, pos: MacroPosition) {
-
         // 1 = ;
         let shape = self.shape().saturating_sub_width(1);
         let rewrite = self.with_context(|ctx| rewrite_macro(mac, ctx, shape, pos).ok());
@@ -686,11 +666,7 @@ impl<'b, 'a: 'b> FmtVisitor<'a> {
     }
 
     pub(crate) fn from_context(ctx: &'a RewriteContext<'_>) -> FmtVisitor<'a> {
-        let mut visitor = FmtVisitor::new(
-            ctx.config,
-            ctx.snippet_provider,
-            ctx.report.clone(),
-        );
+        let mut visitor = FmtVisitor::new(ctx.config, ctx.snippet_provider, ctx.report.clone());
         visitor.skip_context.update(ctx.skip_context.clone());
         visitor.set_parent_context(ctx);
         visitor
@@ -731,11 +707,13 @@ impl<'b, 'a: 'b> FmtVisitor<'a> {
     pub(crate) fn visit_attrs(&mut self, attrs: &[ast::Attribute], style: ast::AttrStyle) -> bool {
         for attr in attrs {
             if attr.has_name(depr_skip_annotation()) {
-                self.report.warn(self.snippet_provider, attr.span, Warning::DeprecatedAttr);
+                self.report
+                    .warn(self.snippet_provider, attr.span, Warning::DeprecatedAttr);
             } else if let ast::AttrKind::Normal(item) = &attr.kind
                 && self.is_unknown_rustfmt_attr(&item.path.segments)
             {
-                self.report.warn(self.snippet_provider, attr.span, Warning::BadAttr);
+                self.report
+                    .warn(self.snippet_provider, attr.span, Warning::BadAttr);
             }
         }
         if contains_skip(attrs) {
@@ -774,7 +752,7 @@ impl<'b, 'a: 'b> FmtVisitor<'a> {
         // Extract leading `use ...;`.
         let items: Vec<_> = stmts
             .iter()
-            .take_while(|stmt| stmt.to_item().map_or(false, is_use_item))
+            .take_while(|stmt| stmt.to_item().is_some_and(is_use_item))
             .filter_map(|stmt| stmt.to_item())
             .collect();
 
@@ -823,7 +801,7 @@ impl<'b, 'a: 'b> FmtVisitor<'a> {
         attrs: &[ast::Attribute],
     ) {
         let vis_str = utils::format_visibility(&self.get_context(), vis);
-        self.push_str(&*vis_str);
+        self.push_str(&vis_str);
         self.push_str(format_safety(safety));
         self.push_str("mod ");
         // Calling `to_owned()` to work around borrow checker.
@@ -842,8 +820,7 @@ impl<'b, 'a: 'b> FmtVisitor<'a> {
             }
             // Hackery to account for the closing }.
             let mod_lo = self.snippet_provider.span_after(s, "{");
-            let body_snippet =
-                self.snippet(mk_sp(mod_lo, inner_span.hi() - BytePos(1)));
+            let body_snippet = self.snippet(mk_sp(mod_lo, inner_span.hi() - BytePos(1)));
             let body_snippet = body_snippet.trim();
             if body_snippet.is_empty() {
                 self.push_str("}");

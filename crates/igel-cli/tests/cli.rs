@@ -2358,7 +2358,10 @@ const NICE: &str = "fn f() {\n    let x = 1;\n}\n";
 #[test]
 fn fmt_follows_modules_of_all_targets_and_selects_packages() {
     let p = Project::new();
-    p.write("Cargo.toml", "[workspace]\nmembers = [\"a\", \"b\"]\nresolver = \"2\"\n");
+    p.write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"a\", \"b\"]\nresolver = \"2\"\n",
+    );
     for name in ["a", "b"] {
         let manifest = LIB_MANIFEST.replace("demo", name);
         p.write(&format!("{name}/Cargo.toml"), &manifest);
@@ -2388,7 +2391,10 @@ fn fmt_check_shows_a_diff_and_fails() {
     let shown = text(&out);
     assert!(!out.status.success(), "{shown}");
     assert!(shown.contains("Diff in src/lib.rs:1:"), "{shown}");
-    assert!(shown.contains("-fn  f( ){let x=1;}\n+fn f() {\n+    let x = 1;"), "{shown}");
+    assert!(
+        shown.contains("-fn  f( ){let x=1;}\n+fn f() {\n+    let x = 1;"),
+        "{shown}"
+    );
     assert_eq!(p.read("src/lib.rs"), UGLY);
     p.ok(&["fmt", "src/lib.rs"]);
     assert_eq!(p.read("src/lib.rs"), NICE);
@@ -2411,14 +2417,24 @@ fn fmt_formats_stdin_with_the_edition_and_options_of_its_path() {
             .stderr(std::process::Stdio::piped())
             .spawn()
             .unwrap();
-        child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
         child.wait_with_output().unwrap()
     };
     let out = run(&["fmt", "-"], UGLY);
     assert_eq!(String::from_utf8_lossy(&out.stdout), NICE, "{}", text(&out));
     let out = run(&["fmt", "-", "--stdin-filepath", "src/new.rs"], UGLY);
     let expected = NICE.replace("    ", "  ");
-    assert_eq!(String::from_utf8_lossy(&out.stdout), expected, "{}", text(&out));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        expected,
+        "{}",
+        text(&out)
+    );
     assert!(!run(&["fmt", "-", "--check"], UGLY).status.success());
     assert!(run(&["fmt", "-", "--check"], NICE).status.success());
 
@@ -2426,7 +2442,11 @@ fn fmt_formats_stdin_with_the_edition_and_options_of_its_path() {
     let source = "fn gen() {}\n";
     assert!(run(&["fmt", "-"], source).status.success());
     let out = run(&["fmt", "-", "--edition", "2024"], source);
-    assert!(!out.status.success() && out.stdout.is_empty(), "{}", text(&out));
+    assert!(
+        !out.status.success() && out.stdout.is_empty(),
+        "{}",
+        text(&out)
+    );
     assert!(text(&out).contains("<stdin>:1:4"), "{}", text(&out));
 }
 
@@ -2461,7 +2481,10 @@ fn fmt_runs_rustfmt_only_when_asked() {
     let out = run(&["fmt", "--rustfmt", "--check"]);
     assert!(out.contains("rustfmt got --edition 2021 --check"), "{out}");
     let out = run(&["fmt", "--", "--config", "max_width=80"]);
-    assert!(out.contains("rustfmt got --edition 2021 --config max_width=80"), "{out}");
+    assert!(
+        out.contains("rustfmt got --edition 2021 --config max_width=80"),
+        "{out}"
+    );
 }
 
 #[test]

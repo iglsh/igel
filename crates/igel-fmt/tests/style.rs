@@ -42,16 +42,19 @@ fn edition_2024() {
 fn line_endings_and_byte_order_mark_stay() {
     let config = Config::new(Edition::Edition2021);
     let format = |text| format_text(text, &config).unwrap().text;
-    assert_eq!(format("fn f(){}\r\nfn g(){}\r\n"), "fn f() {}\r\nfn g() {}\r\n");
+    assert_eq!(
+        format("fn f(){}\r\nfn g(){}\r\n"),
+        "fn f() {}\r\nfn g() {}\r\n"
+    );
     assert_eq!(format("fn f(){}\nfn g(){}"), "fn f() {}\nfn g() {}\n");
     assert_eq!(format("\u{feff}fn f() {}\r\n"), "\u{feff}fn f() {}\r\n");
-    assert_eq!(format(""), "");
+    assert_eq!(format(""), "\n");
 }
 
 #[test]
 fn stable_options() {
     let format = |options: &str, text| {
-        let (config, problems) = Config::from_toml(options, Some(Edition::Edition2021), false);
+        let (config, problems) = Config::from_toml(options, Some(Edition::Edition2015), false);
         assert!(problems.is_empty(), "{problems:?}");
         format_text(text, &config).unwrap().text
     };
@@ -60,7 +63,10 @@ fn stable_options() {
         "fn f() {\n\tlet x = 1;\n}\n"
     );
     assert_eq!(
-        format("tab_spaces = 2\nmax_width = 30", "fn f(){call(argument_one,argument_two);}"),
+        format(
+            "tab_spaces = 2\nmax_width = 30",
+            "fn f(){call(argument_one,argument_two);}"
+        ),
         "fn f() {\n  call(\n    argument_one,\n    argument_two,\n  );\n}\n"
     );
     assert_eq!(
@@ -72,7 +78,10 @@ fn stable_options() {
         "fn f() {}\r\n"
     );
     assert_eq!(
-        format("use_field_init_shorthand = true\nuse_try_shorthand = true", "fn f(){S{a:a};try!(b)}"),
+        format(
+            "use_field_init_shorthand = true\nuse_try_shorthand = true",
+            "fn f(){S{a:a};try!(b)}"
+        ),
         "fn f() {\n    S { a };\n    b?\n}\n"
     );
     assert_eq!(

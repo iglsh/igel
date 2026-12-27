@@ -57,9 +57,7 @@ pub(crate) struct ParsedMacroArgs {
 
 fn check_keyword(context: &RewriteContext<'_>, parser: &mut Parser) -> Option<MacroArg> {
     if parser.token.is_reserved_ident(context.config.edition())
-        && parser.look_ahead(1, |t| {
-            matches!(t.kind, TokenKind::Eof | TokenKind::Comma)
-        })
+        && parser.look_ahead(1, |t| matches!(t.kind, TokenKind::Eof | TokenKind::Comma))
     {
         let name = parser.token.non_raw_name()?;
         parser.bump();

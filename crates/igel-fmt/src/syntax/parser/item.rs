@@ -602,11 +602,7 @@ impl Parser {
     }
 
     /// After the `const`.
-    fn parse_const_item(
-        &mut self,
-        defaultness: Defaultness,
-        is_type: bool,
-    ) -> PResult<ConstItem> {
+    fn parse_const_item(&mut self, defaultness: Defaultness, is_type: bool) -> PResult<ConstItem> {
         let ident = self.parse_ident_or_underscore()?;
         let mut generics = self.parse_generics()?;
         self.expect(TokenKind::Colon)?;
@@ -951,7 +947,10 @@ impl Parser {
         let mut has_body = false;
         // Whether the last braces are an argument of `<..>`.
         let is_argument = |p: &Self| {
-            matches!(p.token.kind, TokenKind::Gt | TokenKind::Shr | TokenKind::Comma)
+            matches!(
+                p.token.kind,
+                TokenKind::Gt | TokenKind::Shr | TokenKind::Comma
+            )
         };
         while !has_body && !self.check(TokenKind::Semi) {
             if self.check(TokenKind::Eof) {

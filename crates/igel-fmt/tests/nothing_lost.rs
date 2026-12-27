@@ -9,9 +9,10 @@ fn format(text: &str) -> (Vec<usize>, String) {
     let formatted = format_text(text, &config).unwrap();
     let again = format_text(&formatted.text, &config).unwrap();
     assert_eq!(again.text, formatted.text, "not idempotent");
-    let kept = formatted.warnings.iter().filter_map(|(line, warning)| {
-        matches!(warning, Warning::Kept(_)).then_some(*line)
-    });
+    let kept = formatted
+        .warnings
+        .iter()
+        .filter_map(|(line, warning)| matches!(warning, Warning::Kept(_)).then_some(*line));
     (kept.collect(), formatted.text)
 }
 
@@ -64,7 +65,11 @@ fn every_comment_survives() {
 #[test]
 fn deep_nesting_ends_in_an_error() {
     let depth = 40;
-    let source = format!("fn f() {{ {}x{} }}", "a(|| b(".repeat(depth), "))".repeat(depth));
+    let source = format!(
+        "fn f() {{ {}x{} }}",
+        "a(|| b(".repeat(depth),
+        "))".repeat(depth)
+    );
     let result = igel_fmt::on_large_stack(|| format_text(&source, &Config::default()));
     assert!(matches!(result, Ok(_) | Err(FormatError::Internal(_))));
 }

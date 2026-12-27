@@ -394,8 +394,7 @@ pub(crate) fn format_snippet(
         Some(lay_out(&file, config, &skip, is_macro_def))
     }));
     let layout = layout.ok()??;
-    let unformatted =
-        is_macro_def && (layout.lost_comment || has_trailing_whitespace(&layout));
+    let unformatted = is_macro_def && (layout.lost_comment || has_trailing_whitespace(&layout));
     if layout.macro_failure || unformatted || layout.text.is_empty() && !snippet.is_empty() {
         return None;
     }

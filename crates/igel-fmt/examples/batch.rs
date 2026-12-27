@@ -17,7 +17,11 @@ use igel_fmt::syntax::lexer::lex;
 
 fn main() {
     let threads = std::env::args().nth(1).map_or(1, |n| n.parse().unwrap());
-    let lines: Vec<String> = std::io::stdin().lock().lines().map_while(Result::ok).collect();
+    let lines: Vec<String> = std::io::stdin()
+        .lock()
+        .lines()
+        .map_while(Result::ok)
+        .collect();
     let is_check = std::env::args().nth(2).is_some_and(|arg| arg == "check");
     let next = AtomicUsize::new(0);
     let work = || {
@@ -61,7 +65,10 @@ fn format_file(line: &str, is_check: bool) {
                 let again = format_text(&formatted.text, &config);
                 let again = again.map_err(|e| format!("the output is refused: {e}"))?;
                 if again.text != formatted.text {
-                    return Err(format!("not idempotent{}", first_change(&formatted.text, &again.text)));
+                    return Err(format!(
+                        "not idempotent{}",
+                        first_change(&formatted.text, &again.text)
+                    ));
                 }
             }
             Ok(formatted)
@@ -97,7 +104,11 @@ fn check_tokens(text: &str, edition: Edition) -> Result<(), String> {
         }
         end = token.span.hi().to_usize();
     }
-    if is_blank(&text[end..]) { Ok(()) } else { Err("the end is in no token".to_string()) }
+    if is_blank(&text[end..]) {
+        Ok(())
+    } else {
+        Err("the end is in no token".to_string())
+    }
 }
 
 /// Whether there is nothing but whitespace and comments.

@@ -1,7 +1,7 @@
 use std::cmp::max;
 
 use crate::syntax::ast;
-use crate::syntax::span::{Span};
+use crate::syntax::span::Span;
 
 use crate::macros::MacroArg;
 use crate::utils::{mk_sp, outer_attributes};

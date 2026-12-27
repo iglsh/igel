@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::cmp::min;
 use std::ops::{Add, Sub};
 
-use crate::syntax::span::{Span};
+use crate::syntax::span::Span;
 
 use crate::config::Config;
 use crate::rewrite::ExceedsMaxWidthError;

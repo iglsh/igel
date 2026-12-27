@@ -45,9 +45,7 @@ pub(crate) fn is_short_pattern(
 fn is_short_pattern_inner(context: &RewriteContext<'_>, pat: &ast::Pat) -> bool {
     match &pat.kind {
         ast::PatKind::Missing => unreachable!(),
-        ast::PatKind::Rest | ast::PatKind::Never | ast::PatKind::Wild => {
-            true
-        }
+        ast::PatKind::Rest | ast::PatKind::Never | ast::PatKind::Wild => true,
         ast::PatKind::Expr(expr) => match &expr.kind {
             ast::ExprKind::Lit(_) => true,
             ast::ExprKind::Unary(ast::UnOp::Neg, expr) => match &expr.kind {
@@ -70,9 +68,10 @@ fn is_short_pattern_inner(context: &RewriteContext<'_>, pat: &ast::Pat) -> bool 
         ast::PatKind::TupleStruct(_, path, subpats) => {
             path.segments.len() <= 1 && subpats.len() <= 1
         }
-        PatKind::Box(p) | PatKind::Deref(p) | ast::PatKind::Ref(p, _, _) | ast::PatKind::Paren(p) => {
-            is_short_pattern_inner(context, &*p)
-        }
+        PatKind::Box(p)
+        | PatKind::Deref(p)
+        | ast::PatKind::Ref(p, _, _)
+        | ast::PatKind::Paren(p) => is_short_pattern_inner(context, p),
         PatKind::Or(pats) => pats.iter().all(|p| is_short_pattern_inner(context, p)),
     }
 }
@@ -565,7 +564,7 @@ fn rewrite_tuple_pat(
         (&pat_vec[..], span)
     };
 
-    let is_last_pat_dotdot = pat_vec.last().map_or(false, |p| p.is_dotdot());
+    let is_last_pat_dotdot = pat_vec.last().is_some_and(|p| p.is_dotdot());
     let add_comma = path_str.is_none() && pat_vec.len() == 1 && !is_last_pat_dotdot;
     let path_str = path_str.unwrap_or_default();
 

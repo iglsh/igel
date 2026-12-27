@@ -55,9 +55,7 @@ impl<'a> FmtVisitor<'a> {
         let config = self.config;
         self.format_missing_inner(end, |this, last_snippet, snippet| {
             this.push_str(last_snippet.trim_end());
-            if last_snippet == snippet
-                && !this.output_at_start()
-            {
+            if last_snippet == snippet && !this.output_at_start() {
                 // No new lines in the snippet.
                 this.push_str("\n");
             }
@@ -94,10 +92,7 @@ impl<'a> FmtVisitor<'a> {
         let snippet = self.snippet(span);
 
         // Do nothing for spaces in the beginning of the file
-        if start == BytePos(0)
-            && end.0 as usize == snippet.len()
-            && snippet.trim().is_empty()
-        {
+        if start == BytePos(0) && end.0 as usize == snippet.len() && snippet.trim().is_empty() {
             return;
         }
 
@@ -145,7 +140,6 @@ impl<'a> FmtVisitor<'a> {
 
         let snippet = self.snippet(span);
 
-
         self.write_snippet_inner(big_snippet, snippet, big_diff, process_last_snippet);
     }
 
@@ -164,7 +158,6 @@ impl<'a> FmtVisitor<'a> {
         let mut status = SnippetStatus::new();
 
         for (kind, offset, subslice) in CommentCodeSlices::new(snippet) {
-
             let newline_count = count_newlines(subslice);
             if CodeCharKind::Comment == kind {
                 // 1: comment.
@@ -203,7 +196,7 @@ impl<'a> FmtVisitor<'a> {
             .rev()
             .find(|rev_c| ![' ', '\t'].contains(rev_c));
 
-        let fix_indent = last_char.map_or(true, |rev_c| ['{', '\n'].contains(&rev_c));
+        let fix_indent = last_char.is_none_or(|rev_c| ['{', '\n'].contains(&rev_c));
         let mut on_same_line = false;
 
         let comment_indent = if fix_indent {
@@ -289,7 +282,6 @@ impl<'a> FmtVisitor<'a> {
                 _ => self.push_str("\n"),
             }
         }
-
     }
 
     fn process_missing_code(

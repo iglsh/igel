@@ -313,7 +313,8 @@ impl<'a> Code<'a> {
         }
         for name in words[i + 4..close].split(|w| *w == Punct(b',')) {
             if !name.is_empty() {
-                self.words.push(Text(format!("derive {}", join(name)).into()));
+                self.words
+                    .push(Text(format!("derive {}", join(name)).into()));
                 self.at.push(at[i]);
             }
         }
@@ -326,15 +327,17 @@ impl<'a> Code<'a> {
         let words = &self.words;
         let open_of = |close: usize, open: u8| {
             let mut depth = 0;
-            (0..=close).rev().find(|&i| {
-                match words[i] {
-                    Punct(b')' | b']' | b'}') => depth += 1,
-                    Punct(b'(' | b'[' | b'{') => depth -= 1,
-                    _ => {}
-                }
-                depth == 0
-            })
-            .filter(|&i| words[i] == Punct(open))
+            (0..=close)
+                .rev()
+                .find(|&i| {
+                    match words[i] {
+                        Punct(b')' | b']' | b'}') => depth += 1,
+                        Punct(b'(' | b'[' | b'{') => depth -= 1,
+                        _ => {}
+                    }
+                    depth == 0
+                })
+                .filter(|&i| words[i] == Punct(open))
         };
         let is_text = |i: usize, text: &str| matches!(&words[i], Text(t) if t == text);
         let mut start = words.len();
@@ -588,7 +591,8 @@ impl Comparison<'_, '_> {
                 let changes_zeros =
                     config.float_literal_trailing_zero() != FloatLiteralTrailingZero::Preserve;
                 let changes_case = config.hex_literal_case() != HexLiteralCase::Preserve;
-                (changes_case && a.eq_ignore_ascii_case(b)) || (changes_zeros && without_zeros(a) == without_zeros(b))
+                (changes_case && a.eq_ignore_ascii_case(b))
+                    || (changes_zeros && without_zeros(a) == without_zeros(b))
             }
             (Text(a), Text(b)) if config.format_strings() && a.starts_with('"') => {
                 let content = |s: &str| {
@@ -615,19 +619,20 @@ impl Comparison<'_, '_> {
         let words = &self.a.words;
         let prev = i.checked_sub(1).map(|i| &words[i]);
         let next = words.get(i + 1);
-        let is_text = |word: Option<&Word<'_>>, text: &str| matches!(word, Some(Text(t)) if t == text);
+        let is_text =
+            |word: Option<&Word<'_>>, text: &str| matches!(word, Some(Text(t)) if t == text);
         match words.get(i)? {
             Punct(b',') => {
                 let after_block = j > 0 && self.b.words[j - 1] == Punct(b'}');
                 (ends_list(next) || after_block).then_some(1)
             }
-            Punct(b';') => {
-                matches!(prev, None | Some(Punct(b';' | b'}' | b'{'))).then_some(1)
-            }
+            Punct(b';') => matches!(prev, None | Some(Punct(b';' | b'}' | b'{'))).then_some(1),
             Punct(b'|') => starts_pattern(prev).then_some(1),
             Punct(b'+') => (ends_list(next)).then_some(1),
             Punct(b'<') if next == Some(&Punct(b'>')) => Some(2),
-            Text(t) if t == "for" && matches!(words.get(i + 1..i + 3)?, [Punct(b'<'), Punct(b'>')]) => {
+            Text(t)
+                if t == "for" && matches!(words.get(i + 1..i + 3)?, [Punct(b'<'), Punct(b'>')]) =>
+            {
                 Some(3)
             }
             // `<T:>` and `trait Name: {}`, but not `where 'a:,`.
@@ -669,9 +674,7 @@ impl Comparison<'_, '_> {
                 Some(1)
             }
             // `{ { x } }` as a body.
-            Punct(b'{')
-                if i > 0 && prev == Some(&Punct(b'{')) && is_doubled(self.a, i - 1) =>
-            {
+            Punct(b'{') if i > 0 && prev == Some(&Punct(b'{')) && is_doubled(self.a, i - 1) => {
                 self.in_a.insert(self.a.closing[i], Closing::Dropped);
                 Some(1)
             }
@@ -771,7 +774,10 @@ fn without_zeros(number: &str) -> String {
     let Some((integer, rest)) = number.split_once('.') else {
         return number.to_string();
     };
-    let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit() || c == '_').len();
+    let digits = rest.len()
+        - rest
+            .trim_start_matches(|c: char| c.is_ascii_digit() || c == '_')
+            .len();
     let (fraction, suffix) = rest.split_at(digits);
     match fraction.trim_end_matches(['0', '_']) {
         "" => format!("{integer}{suffix}"),

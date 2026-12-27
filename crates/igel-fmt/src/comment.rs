@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::iter;
 
-use crate::syntax::span::{Span};
+use crate::syntax::span::Span;
 
 use crate::config::Config;
 use crate::rewrite::{RewriteContext, RewriteErrorExt, RewriteResult};
@@ -118,7 +118,7 @@ pub(crate) fn comment_style(orig: &str, normalize_comments: bool) -> CommentStyl
             CommentStyle::Exclamation
         } else if orig.starts_with("/*") {
             CommentStyle::SingleBullet
-        } else if orig.starts_with("///") && orig.chars().nth(3).map_or(true, |c| c != '/') {
+        } else if orig.starts_with("///") && (orig.chars().nth(3) != Some('/')) {
             CommentStyle::TripleSlash
         } else if orig.starts_with("//!") {
             CommentStyle::Doc
@@ -127,7 +127,7 @@ pub(crate) fn comment_style(orig: &str, normalize_comments: bool) -> CommentStyl
         } else {
             CommentStyle::DoubleSlash
         }
-    } else if (orig.starts_with("///") && orig.chars().nth(3).map_or(true, |c| c != '/'))
+    } else if (orig.starts_with("///") && (orig.chars().nth(3) != Some('/')))
         || (orig.starts_with("/**") && !orig.starts_with("/**/"))
     {
         CommentStyle::TripleSlash
@@ -158,7 +158,6 @@ pub(crate) fn combine_strs_with_missing_comments(
     shape: Shape,
     allow_extend: bool,
 ) -> RewriteResult {
-
     let mut result =
         String::with_capacity(prev_str.len() + next_str.len() + shape.indent.width() + 128);
     result.push_str(prev_str);
@@ -786,9 +785,11 @@ impl<'a> CommentRewrite<'a> {
                         {
                             config.set_heuristics(comment_use_small_heuristics);
                         }
-                        if let Some(s) =
-                            crate::formatting::format_code_block(&self.code_block_buffer, &config, false)
-                        {
+                        if let Some(s) = crate::formatting::format_code_block(
+                            &self.code_block_buffer,
+                            &config,
+                            false,
+                        ) {
                             trim_custom_comment_prefix(&s.snippet)
                         } else {
                             trim_custom_comment_prefix(&self.code_block_buffer)
@@ -815,11 +816,11 @@ impl<'a> CommentRewrite<'a> {
         self.item_block = None;
         if let Some(stripped) = line.strip_prefix("```") {
             self.code_block_attr = Some(CodeBlockAttribute::new(stripped))
-        } else if self.fmt.config.wrap_comments() {
-            if let Some(ib) = ItemizedBlock::new(line) {
-                self.item_block = Some(ib);
-                return false;
-            }
+        } else if self.fmt.config.wrap_comments()
+            && let Some(ib) = ItemizedBlock::new(line)
+        {
+            self.item_block = Some(ib);
+            return false;
         }
 
         if self.result == self.opener {
@@ -1033,11 +1034,11 @@ fn is_table_item(mut s: &str) -> bool {
     // This function may return false positive, but should get its job done in most cases (i.e.
     // markdown tables with two column delimiters).
     s = s.trim_start();
-    return s.starts_with('|')
+    s.starts_with('|')
         && match s.rfind('|') {
             Some(0) | None => false,
             _ => true,
-        };
+        }
 }
 
 /// Given the span, rewrite the missing comment inside it if available.
@@ -1863,8 +1864,8 @@ fn changed_comment_content(orig: &str, new: &str) -> bool {
             .filter(|(kind, _, _)| *kind == CodeCharKind::Comment)
             .flat_map(|(_, _, s)| CommentReducer::new(s))
     };
-    let res = code_comment_content(orig).ne(code_comment_content(new));
-    res
+
+    code_comment_content(orig).ne(code_comment_content(new))
 }
 
 /// Iterator over the 'payload' characters of a comment.
@@ -2114,10 +2115,10 @@ mod test {
 
     #[test]
     fn test_contains_comment() {
-        assert_eq!(contains_comment("abc"), false);
-        assert_eq!(contains_comment("abc // qsdf"), true);
-        assert_eq!(contains_comment("abc /* kqsdf"), true);
-        assert_eq!(contains_comment("abc \" /* */\" qsdf"), false);
+        assert!(!contains_comment("abc"));
+        assert!(contains_comment("abc // qsdf"));
+        assert!(contains_comment("abc /* kqsdf"));
+        assert!(!contains_comment("abc \" /* */\" qsdf"));
     }
 
     #[test]

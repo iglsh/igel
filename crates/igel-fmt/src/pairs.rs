@@ -1,6 +1,6 @@
 use crate::syntax::ast;
+use crate::syntax::span::Span;
 use crate::syntax::token;
-use crate::syntax::span::{Span};
 
 use crate::config::IndentStyle;
 use crate::config::*;
@@ -145,14 +145,13 @@ fn rewrite_pairs_multiline<T: Rewrite>(
             // We must snuggle the next line onto the previous line to avoid an orphan.
             if let Some(line_shape) =
                 shape.offset_left_opt(s.len() + 2 + trimmed_last_line_width(&result))
+                && let Ok(rewrite) = e.rewrite_result(context, line_shape)
             {
-                if let Ok(rewrite) = e.rewrite_result(context, line_shape) {
-                    result.push(' ');
-                    result.push_str(s);
-                    result.push(' ');
-                    result.push_str(&rewrite);
-                    continue;
-                }
+                result.push(' ');
+                result.push_str(s);
+                result.push(' ');
+                result.push_str(&rewrite);
+                continue;
             }
         }
 

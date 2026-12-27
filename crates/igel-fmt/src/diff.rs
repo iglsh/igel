@@ -96,7 +96,11 @@ fn diff_lines<'a>(old: &[&'a str], new: &[&'a str]) -> Vec<DiffLine<'a>> {
             lines.extend(new_middle.iter().map(|l| DiffLine::Added(l)));
         }
     }
-    lines.extend(old_rest[old_middle.len()..].iter().map(|l| DiffLine::Same(l)));
+    lines.extend(
+        old_rest[old_middle.len()..]
+            .iter()
+            .map(|l| DiffLine::Same(l)),
+    );
     lines
 }
 
@@ -150,7 +154,11 @@ fn backtrack<'a>(old: &[&'a str], new: &[&'a str], trace: &[Vec<usize>]) -> Vec<
         let d = d as isize;
         let k = x as isize - y as isize;
         // Those of the round before, whose diagonals go from `-(d - 1)` to `d - 1`.
-        let get = |k: isize| usize::try_from(k + d).ok().and_then(|i| before.get(i).copied());
+        let get = |k: isize| {
+            usize::try_from(k + d)
+                .ok()
+                .and_then(|i| before.get(i).copied())
+        };
         let down = get(k + 1).filter(|_| k < d - 1);
         let right = get(k - 1).filter(|_| k > -(d - 1));
         let is_down = k == -d || (k != d && right < down);
@@ -191,8 +199,14 @@ mod tests {
             lines.join("|")
         };
         assert_eq!(hunks.len(), 2);
-        assert_eq!((hunks[0].line, text(&hunks[0])), (1, " a| b|-1| c| d| e".into()));
-        assert_eq!((hunks[1].line, text(&hunks[1])), (8, " g| h| i|-2|+3".into()));
+        assert_eq!(
+            (hunks[0].line, text(&hunks[0])),
+            (1, " a| b|-1| c| d| e".into())
+        );
+        assert_eq!(
+            (hunks[1].line, text(&hunks[1])),
+            (8, " g| h| i|-2|+3".into())
+        );
         assert!(diff(old, old).is_empty());
     }
 
@@ -206,7 +220,9 @@ mod tests {
         for _ in 0..3000 {
             let mut lines = || {
                 let len = random(9);
-                (0..len).map(|_| ["a", "b", "c"][random(3) as usize]).collect::<Vec<_>>()
+                (0..len)
+                    .map(|_| ["a", "b", "c"][random(3) as usize])
+                    .collect::<Vec<_>>()
             };
             let (old, new) = (lines(), lines());
             let edit = shortest_edit(&old, &new).unwrap();
@@ -231,7 +247,10 @@ mod tests {
                     };
                 }
             }
-            let same = edit.iter().filter(|l| matches!(l, DiffLine::Same(_))).count();
+            let same = edit
+                .iter()
+                .filter(|l| matches!(l, DiffLine::Same(_)))
+                .count();
             assert_eq!(same, common[old.len()][new.len()], "{old:?} {new:?}");
         }
     }

@@ -1,6 +1,5 @@
 // Format string literals.
 
-
 use crate::config::Config;
 use crate::shape::Shape;
 use crate::utils::{unicode_str_width, wrap_str};
@@ -318,16 +317,14 @@ fn break_string(max_width: usize, trim_end: bool, line_end: &str, input: &[&str]
         // No whitespace found, try looking for a punctuation instead
         _ => match (0..max_width_index_in_input)
             .rev()
-            .skip_while(|pos| !is_valid_linebreak(input, *pos))
-            .next()
+            .find(|pos| is_valid_linebreak(input, *pos))
         {
             // Found a punctuation and what is on its left side is big enough.
             Some(index) if index >= MIN_STRING => break_at(index),
             // Either no boundary character was found to the left of `input[max_chars]`, or the line
             // got too small. We try searching for a boundary character to the right.
             _ => match (max_width_index_in_input..input.len())
-                .skip_while(|pos| !is_valid_linebreak(input, *pos))
-                .next()
+                .find(|pos| is_valid_linebreak(input, *pos))
             {
                 // A boundary was found after the line limit
                 Some(index) => break_at(index),
@@ -432,7 +429,7 @@ fn graphemes_width(graphemes: &[&str]) -> usize {
 
 #[cfg(test)]
 mod test {
-    use super::{SnippetState, StringFormat, break_string, detect_url, rewrite_string, graphemes};
+    use super::{SnippetState, StringFormat, break_string, detect_url, graphemes, rewrite_string};
     use crate::config::Config;
     use crate::shape::{Indent, Shape};
 
@@ -446,7 +443,7 @@ mod test {
     #[test]
     fn line_break_at_valid_points_test() {
         let string = "[TheName](Dont::break::my::type::That::would::be::very::nice) break here";
-        let parts = graphemes(&string);
+        let parts = graphemes(string);
         assert_eq!(
             break_string(20, false, "", &parts[..]),
             SnippetState::LineEnd(
@@ -459,7 +456,7 @@ mod test {
     #[test]
     fn should_break_on_whitespace() {
         let string = "Placerat felis. Mauris porta ante sagittis purus.";
-        let parts = graphemes(&string);
+        let parts = graphemes(string);
         assert_eq!(
             break_string(20, false, "", &parts[..]),
             SnippetState::LineEnd("Placerat felis. ".to_string(), 16)
@@ -473,7 +470,7 @@ mod test {
     #[test]
     fn should_break_on_punctuation() {
         let string = "Placerat_felis._Mauris_porta_ante_sagittis_purus.";
-        let parts = graphemes(&string);
+        let parts = graphemes(string);
         assert_eq!(
             break_string(20, false, "", &parts[..]),
             SnippetState::LineEnd("Placerat_felis.".to_string(), 15)
@@ -483,7 +480,7 @@ mod test {
     #[test]
     fn should_break_forward() {
         let string = "Venenatis_tellus_vel_tellus. Aliquam aliquam dolor at justo.";
-        let parts = graphemes(&string);
+        let parts = graphemes(string);
         assert_eq!(
             break_string(20, false, "", &parts[..]),
             SnippetState::LineEnd("Venenatis_tellus_vel_tellus. ".to_string(), 29)
@@ -497,7 +494,7 @@ mod test {
     #[test]
     fn nothing_to_break() {
         let string = "Venenatis_tellus_vel_tellus";
-        let parts = graphemes(&string);
+        let parts = graphemes(string);
         assert_eq!(
             break_string(20, false, "", &parts[..]),
             SnippetState::EndOfInput("Venenatis_tellus_vel_tellus".to_string())
@@ -507,7 +504,7 @@ mod test {
     #[test]
     fn significant_whitespaces() {
         let string = "Neque in sem.      \n      Pellentesque tellus augue.";
-        let parts = graphemes(&string);
+        let parts = graphemes(string);
         assert_eq!(
             break_string(15, false, "", &parts[..]),
             SnippetState::EndWithLineFeed("Neque in sem.      \n".to_string(), 20)
@@ -530,7 +527,7 @@ mod test {
     #[test]
     fn big_whitespace() {
         let string = "Neque in sem.            Pellentesque tellus augue.";
-        let parts = graphemes(&string);
+        let parts = graphemes(string);
         assert_eq!(
             break_string(20, false, "", &parts[..]),
             SnippetState::LineEnd("Neque in sem.            ".to_string(), 25)
@@ -545,7 +542,7 @@ mod test {
     fn newline_in_candidate_line() {
         let string = "Nulla\nconsequat erat at massa. Vivamus id mi.";
 
-        let parts = graphemes(&string);
+        let parts = graphemes(string);
         assert_eq!(
             break_string(25, false, "", &parts[..]),
             SnippetState::EndWithLineFeed("Nulla\n".to_string(), 6)
@@ -755,27 +752,27 @@ mod test {
     #[test]
     fn detect_urls() {
         let string = "aaa http://example.org something";
-        let parts = graphemes(&string);
+        let parts = graphemes(string);
         assert_eq!(detect_url(&parts, 8), Some(21));
 
         let string = "https://example.org something";
-        let parts = graphemes(&string);
+        let parts = graphemes(string);
         assert_eq!(detect_url(&parts, 0), Some(18));
 
         let string = "aaa ftp://example.org something";
-        let parts = graphemes(&string);
+        let parts = graphemes(string);
         assert_eq!(detect_url(&parts, 8), Some(20));
 
         let string = "aaa file://example.org something";
-        let parts = graphemes(&string);
+        let parts = graphemes(string);
         assert_eq!(detect_url(&parts, 8), Some(21));
 
         let string = "aaa http not an url";
-        let parts = graphemes(&string);
+        let parts = graphemes(string);
         assert_eq!(detect_url(&parts, 6), None);
 
         let string = "aaa file://example.org";
-        let parts = graphemes(&string);
+        let parts = graphemes(string);
         assert_eq!(detect_url(&parts, 8), Some(21));
     }
 }

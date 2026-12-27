@@ -22,10 +22,7 @@ pub fn lex(src: Rc<str>, edition: Edition) -> PResult<TokenBuf> {
 
 /// The tokens before the first error, and the error. Delimiters without a partner are an error
 /// too, but don't end the tokens.
-pub(crate) fn lex_until_error(
-    src: Rc<str>,
-    edition: Edition,
-) -> (TokenBuf, Option<SyntaxError>) {
+pub(crate) fn lex_until_error(src: Rc<str>, edition: Edition) -> (TokenBuf, Option<SyntaxError>) {
     let mut error = None;
     let mut lexer = Lexer {
         src: &src,

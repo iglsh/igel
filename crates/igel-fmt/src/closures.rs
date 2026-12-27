@@ -1,5 +1,5 @@
 use crate::syntax::ast::{self, Label};
-use crate::syntax::span::{Span};
+use crate::syntax::span::Span;
 
 use crate::attr::get_attrs_from_stmt;
 use crate::config::StyleEdition;
@@ -12,9 +12,7 @@ use crate::rewrite::{Rewrite, RewriteContext, RewriteError, RewriteErrorExt, Rew
 use crate::shape::Shape;
 use crate::source_map::SpanUtils;
 use crate::types::rewrite_bound_params;
-use crate::utils::{
-    format_coro, last_line_width, left_most_sub_expr, outer_attributes, stmt_expr,
-};
+use crate::utils::{format_coro, last_line_width, left_most_sub_expr, outer_attributes, stmt_expr};
 
 // This module is pretty messy because of the rules around closures and blocks:
 // FIXME - the below is probably no longer true in full.
@@ -38,7 +36,6 @@ pub(crate) fn rewrite_closure(
     context: &RewriteContext<'_>,
     shape: Shape,
 ) -> RewriteResult {
-
     let (prefix, extra_offset) = rewrite_closure_fn_decl(
         binder,
         constness,
@@ -103,13 +100,13 @@ fn get_inner_expr<'a>(
     prefix: &str,
     context: &RewriteContext<'_>,
 ) -> &'a ast::Expr {
-    if let ast::ExprKind::Block(ref block, ref label) = expr.kind {
-        if !needs_block(block, label, prefix, context) {
-            // block.stmts.len() == 1 except with `|| {{}}`;
-            // https://github.com/rust-lang/rustfmt/issues/3844
-            if let Some(expr) = block.stmts.first().and_then(stmt_expr) {
-                return get_inner_expr(expr, prefix, context);
-            }
+    if let ast::ExprKind::Block(ref block, ref label) = expr.kind
+        && !needs_block(block, label, prefix, context)
+    {
+        // block.stmts.len() == 1 except with `|| {{}}`;
+        // https://github.com/rust-lang/rustfmt/issues/3844
+        if let Some(expr) = block.stmts.first().and_then(stmt_expr) {
+            return get_inner_expr(expr, prefix, context);
         }
     }
 
@@ -123,9 +120,10 @@ fn needs_block(
     prefix: &str,
     context: &RewriteContext<'_>,
 ) -> bool {
-    let has_attributes = block.stmts.first().map_or(false, |first_stmt| {
-        !get_attrs_from_stmt(first_stmt).is_empty()
-    });
+    let has_attributes = block
+        .stmts
+        .first()
+        .is_some_and(|first_stmt| !get_attrs_from_stmt(first_stmt).is_empty());
 
     is_unsafe_block(block)
         || block.stmts.len() > 1
@@ -284,7 +282,7 @@ fn rewrite_closure_fn_decl(
     } else {
         ""
     };
-    let coro = coroutine_marker.map_or_default(format_coro);
+    let coro = coroutine_marker.map_or("", format_coro);
     let capture_str = match capture {
         ast::CaptureBy::Value { .. } => "move ",
         ast::CaptureBy::Use { .. } => "use ",
@@ -354,7 +352,6 @@ pub(crate) fn rewrite_last_closure(
     expr: &ast::Expr,
     shape: Shape,
 ) -> RewriteResult {
-
     if let ast::ExprKind::Closure(ref closure) = expr.kind {
         let ast::Closure {
             ref binder,
@@ -423,9 +420,8 @@ pub(crate) fn rewrite_last_closure(
 
         // When overflowing the closure which consists of a single control flow expression,
         // force to use block if its condition uses multi line.
-        let is_multi_lined_cond = rewrite_cond(context, body, body_shape).map_or(false, |cond| {
-            cond.contains('\n') || cond.len() > body_shape.width
-        });
+        let is_multi_lined_cond = rewrite_cond(context, body, body_shape)
+            .is_some_and(|cond| cond.contains('\n') || cond.len() > body_shape.width);
         if is_multi_lined_cond {
             return rewrite_closure_with_block(body, &prefix, context, body_shape);
         }

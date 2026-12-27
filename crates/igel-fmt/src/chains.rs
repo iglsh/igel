@@ -59,8 +59,8 @@ use std::borrow::Cow;
 use std::cmp::min;
 
 use crate::syntax::ast;
-use crate::syntax::symbol::Ident;
 use crate::syntax::span::{BytePos, Span};
+use crate::syntax::symbol::Ident;
 
 use crate::comment::{CharClasses, FullCodeCharKind, RichChar, rewrite_comment};
 use crate::config::{IndentStyle, StyleEdition};
@@ -76,7 +76,6 @@ use crate::utils::{
     self, filtered_str_fits, first_line_width, last_line_extendable, last_line_width, mk_sp,
     rewrite_ident, trimmed_last_line_width, wrap_str,
 };
-
 
 /// Provides the original input contents from the span
 /// of a chain element with trailing spaces trimmed.
@@ -187,11 +186,7 @@ enum ChainItemKind {
         expr: ast::Expr,
         parens: bool,
     },
-    MethodCall(
-        ast::PathSegment,
-        Vec<ast::GenericArg>,
-        Vec<Box<ast::Expr>>,
-    ),
+    MethodCall(ast::PathSegment, Vec<ast::GenericArg>, Vec<Box<ast::Expr>>),
     StructField(Ident),
     /// Tuple field access like `foo.1`.
     TupleField {
@@ -305,7 +300,7 @@ impl Rewrite for ChainItem {
             ChainItemKind::Parent {
                 ref expr,
                 parens: true,
-            } => crate::expr::rewrite_paren(context, &expr, shape, expr.span)?,
+            } => crate::expr::rewrite_paren(context, expr, shape, expr.span)?,
             ChainItemKind::Parent {
                 ref expr,
                 parens: false,
@@ -371,7 +366,7 @@ impl ChainItem {
             format!("::<{}>", type_list.join(", "))
         };
         let callee_str = format!(".{}{}", rewrite_ident(context, method_name), type_str);
-        rewrite_call(context, &callee_str, &args, span, shape)
+        rewrite_call(context, &callee_str, args, span, shape)
     }
 }
 
@@ -467,14 +462,14 @@ impl Chain {
             if handle_comment {
                 let pre_comment_span = mk_sp(prev_span_end, chain_item.span.lo());
                 let pre_comment_snippet = trim_tries(context.snippet(pre_comment_span));
-                if let (Some(pre_comment), _) = extract_pre_comment(&pre_comment_snippet) {
-                    if !pre_comment.is_empty() {
-                        children.push(ChainItem::comment(
-                            pre_comment_span,
-                            pre_comment.to_owned(),
-                            CommentPosition::DifferentLine,
-                        ));
-                    }
+                if let (Some(pre_comment), _) = extract_pre_comment(&pre_comment_snippet)
+                    && !pre_comment.is_empty()
+                {
+                    children.push(ChainItem::comment(
+                        pre_comment_span,
+                        pre_comment.to_owned(),
+                        CommentPosition::DifferentLine,
+                    ));
                 }
             }
 
@@ -555,7 +550,6 @@ impl Rewrite for Chain {
     }
 
     fn rewrite_result(&self, context: &RewriteContext<'_>, shape: Shape) -> RewriteResult {
-
         let mut formatter = match context.config.indent_style() {
             IndentStyle::Block => {
                 Box::new(ChainFormatterBlock::new(self)) as Box<dyn ChainFormatter>
@@ -771,40 +765,38 @@ impl<'a> ChainFormatterShared<'a> {
                     .sub_width_opt(almost_total)
             };
 
-            if let Some(one_line_shape) = one_line_shape {
-                if let Ok(rw) = last.rewrite_result(context, one_line_shape) {
-                    // We allow overflowing here only if both of the following conditions match:
-                    // 1. The entire chain fits in a single line except the last child.
-                    // 2. `last_child_str.lines().count() >= 5`.
-                    let line_count = rw.lines().count();
-                    let could_fit_single_line = first_line_width(&rw) <= one_line_budget;
-                    if could_fit_single_line && line_count >= 5 {
-                        last_subexpr_str = Some(rw);
-                        self.fits_single_line = all_in_one_line;
-                    } else {
-                        // We could not know whether overflowing is better than using vertical
-                        // layout, just by looking at the overflowed rewrite. Now we rewrite the
-                        // last child on its own line, and compare two rewrites to choose which is
-                        // better.
-                        let last_shape = child_shape.sub_width(
-                            shape.rhs_overhead(context.config) + last.tries,
-                            last.span,
-                        )?;
-                        match last.rewrite_result(context, last_shape) {
-                            Ok(ref new_rw) if !could_fit_single_line => {
-                                last_subexpr_str = Some(new_rw.clone());
-                            }
-                            Ok(ref new_rw) if new_rw.lines().count() >= line_count => {
-                                last_subexpr_str = Some(rw);
-                                self.fits_single_line = could_fit_single_line && all_in_one_line;
-                            }
-                            Ok(new_rw) => {
-                                last_subexpr_str = Some(new_rw);
-                            }
-                            _ => {
-                                last_subexpr_str = Some(rw);
-                                self.fits_single_line = could_fit_single_line && all_in_one_line;
-                            }
+            if let Some(one_line_shape) = one_line_shape
+                && let Ok(rw) = last.rewrite_result(context, one_line_shape)
+            {
+                // We allow overflowing here only if both of the following conditions match:
+                // 1. The entire chain fits in a single line except the last child.
+                // 2. `last_child_str.lines().count() >= 5`.
+                let line_count = rw.lines().count();
+                let could_fit_single_line = first_line_width(&rw) <= one_line_budget;
+                if could_fit_single_line && line_count >= 5 {
+                    last_subexpr_str = Some(rw);
+                    self.fits_single_line = all_in_one_line;
+                } else {
+                    // We could not know whether overflowing is better than using vertical
+                    // layout, just by looking at the overflowed rewrite. Now we rewrite the
+                    // last child on its own line, and compare two rewrites to choose which is
+                    // better.
+                    let last_shape = child_shape
+                        .sub_width(shape.rhs_overhead(context.config) + last.tries, last.span)?;
+                    match last.rewrite_result(context, last_shape) {
+                        Ok(ref new_rw) if !could_fit_single_line => {
+                            last_subexpr_str = Some(new_rw.clone());
+                        }
+                        Ok(ref new_rw) if new_rw.lines().count() >= line_count => {
+                            last_subexpr_str = Some(rw);
+                            self.fits_single_line = could_fit_single_line && all_in_one_line;
+                        }
+                        Ok(new_rw) => {
+                            last_subexpr_str = Some(new_rw);
+                        }
+                        _ => {
+                            last_subexpr_str = Some(rw);
+                            self.fits_single_line = could_fit_single_line && all_in_one_line;
                         }
                     }
                 }

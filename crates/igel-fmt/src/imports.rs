@@ -6,7 +6,6 @@ use std::fmt;
 
 use core::hash::{Hash, Hasher};
 
-
 use crate::syntax::ast::{self, UseTreeKind};
 use crate::syntax::span::{BytePos, DUMMY_SP, Span};
 use crate::syntax::symbol::Ident;
@@ -569,26 +568,25 @@ impl UseTree {
         }
 
         // Normalise foo::self -> foo.
-        if let UseSegmentKind::Slf(None) = last.kind {
-            if let Some(second_last) = self.path.pop() {
-                if matches!(second_last.kind, UseSegmentKind::Slf(_)) {
-                    self.path.push(second_last);
-                } else {
-                    self.path.push(second_last);
-                    return self;
-                }
+        if let UseSegmentKind::Slf(None) = last.kind
+            && let Some(second_last) = self.path.pop()
+        {
+            if matches!(second_last.kind, UseSegmentKind::Slf(_)) {
+                self.path.push(second_last);
+            } else {
+                self.path.push(second_last);
+                return self;
             }
         }
 
         // Normalise foo::self as bar -> foo as bar.
-        if let UseSegmentKind::Slf(_) = last.kind {
-            if let Some(UseSegment {
+        if let UseSegmentKind::Slf(_) = last.kind
+            && let Some(UseSegment {
                 kind: UseSegmentKind::Ident(_, None),
                 ..
             }) = self.path.last()
-            {
-                aliased_self = true;
-            }
+        {
+            aliased_self = true;
         }
 
         let mut done = false;
@@ -613,10 +611,12 @@ impl UseTree {
         }
 
         // Normalise foo::{bar} -> foo::bar
-        if let UseSegmentKind::List(ref list) = last.kind {
-            if list.len() == 1 && list[0].to_string() != "self" && !list[0].has_comment() {
-                normalize_sole_list = true;
-            }
+        if let UseSegmentKind::List(ref list) = last.kind
+            && list.len() == 1
+            && list[0].to_string() != "self"
+            && !list[0].has_comment()
+        {
+            normalize_sole_list = true;
         }
 
         if normalize_sole_list {
@@ -647,7 +647,7 @@ impl UseTree {
     }
 
     fn has_comment(&self) -> bool {
-        self.list_item.as_ref().map_or(false, ListItem::has_comment)
+        self.list_item.as_ref().is_some_and(ListItem::has_comment)
     }
 
     fn contains_comment(&self) -> bool {
@@ -699,11 +699,12 @@ impl UseTree {
         }
         match &self.path.clone().last().unwrap().kind {
             UseSegmentKind::List(list) => {
-                if list.len() == 1 && list[0].path.len() == 1 {
-                    if let UseSegmentKind::Slf(..) = list[0].path[0].kind {
-                        return vec![self];
-                    };
-                }
+                if list.len() == 1
+                    && list[0].path.len() == 1
+                    && let UseSegmentKind::Slf(..) = list[0].path[0].kind
+                {
+                    return vec![self];
+                };
                 let prefix = &self.path[..self.path.len() - 1];
                 let mut result = vec![];
                 for nested_use_tree in list {
@@ -875,23 +876,23 @@ fn merge_use_trees_inner(trees: &mut Vec<UseTree>, use_tree: UseTree, merge_by: 
     });
 
     if use_tree.path.len() == 1 && merge_by == SharedPrefix::Crate {
-        if let Some(tree) = similar_trees.min_by_key(|tree| tree.path_len) {
-            if tree.path_len == 1 {
-                return;
-            }
+        if let Some(tree) = similar_trees.min_by_key(|tree| tree.path_len)
+            && tree.path_len == 1
+        {
+            return;
         }
     } else if merge_by == SharedPrefix::One {
-        if let Some(sim_tree) = similar_trees.max_by_key(|tree| tree.similarity) {
-            if sim_tree.similarity > 0 {
-                sim_tree.tree.merge(&use_tree, merge_by);
-                return;
-            }
-        }
-    } else if let Some(sim_tree) = similar_trees.max_by_key(|tree| tree.path_len) {
-        if sim_tree.path_len > 1 {
+        if let Some(sim_tree) = similar_trees.max_by_key(|tree| tree.similarity)
+            && sim_tree.similarity > 0
+        {
             sim_tree.tree.merge(&use_tree, merge_by);
             return;
         }
+    } else if let Some(sim_tree) = similar_trees.max_by_key(|tree| tree.path_len)
+        && sim_tree.path_len > 1
+    {
+        sim_tree.tree.merge(&use_tree, merge_by);
+        return;
     }
     trees.push(use_tree);
     trees.sort();
@@ -924,9 +925,7 @@ impl Ord for UseSegment {
         }
 
         match (&self.kind, &other.kind) {
-            (Slf(a), Slf(b))
-            | (Super(a), Super(b))
-            | (Crate(a), Crate(b)) => match (a, b) {
+            (Slf(a), Slf(b)) | (Super(a), Super(b)) | (Crate(a), Crate(b)) => match (a, b) {
                 (Some(sa), Some(sb)) => {
                     if self.style_edition >= StyleEdition::Edition2024 {
                         version_sort(sa.trim_start_matches("r#"), sb.trim_start_matches("r#"))
@@ -1031,9 +1030,10 @@ fn rewrite_nested_use_tree(
         }
     }
     let has_nested_list = use_tree_list.iter().any(|use_segment| {
-        use_segment.path.last().map_or(false, |last_segment| {
-            matches!(last_segment.kind, UseSegmentKind::List(..))
-        })
+        use_segment
+            .path
+            .last()
+            .is_some_and(|last_segment| matches!(last_segment.kind, UseSegmentKind::List(..)))
     });
 
     let remaining_width = if has_nested_list {
