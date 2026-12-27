@@ -1182,26 +1182,12 @@ pub(crate) trait FindUncommented {
 
 impl FindUncommented for str {
     fn find_uncommented(&self, pat: &str) -> Option<usize> {
-        let mut needle_iter = pat.chars();
-        for (kind, (i, b)) in CharClasses::new(self.char_indices()) {
-            match needle_iter.next() {
-                None => {
-                    return Some(i - pat.len());
-                }
-                Some(c) => match kind {
-                    FullCodeCharKind::Normal | FullCodeCharKind::InString if b == c => {}
-                    _ => {
-                        needle_iter = pat.chars();
-                    }
-                },
-            }
+        let first = self.find(pat)?;
+        let is_plain = pat.len() == 1 && !matches!(pat, "/" | "*" | "\"" | "'");
+        if is_plain && !self[..first].contains(['/', '"', '\'']) {
+            return Some(first);
         }
-
-        // Handle case where the pattern is a suffix of the search string
-        match needle_iter.next() {
-            Some(_) => None,
-            None => Some(self.len() - pat.len()),
-        }
+        find_uncommented_slowly(self, pat)
     }
 
     fn find_last_uncommented(&self, pat: &str) -> Option<usize> {
@@ -1215,6 +1201,29 @@ impl FindUncommented for str {
         } else {
             None
         }
+    }
+}
+
+fn find_uncommented_slowly(text: &str, pat: &str) -> Option<usize> {
+    let mut needle_iter = pat.chars();
+    for (kind, (i, b)) in CharClasses::new(text.char_indices()) {
+        match needle_iter.next() {
+            None => {
+                return Some(i - pat.len());
+            }
+            Some(c) => match kind {
+                FullCodeCharKind::Normal | FullCodeCharKind::InString if b == c => {}
+                _ => {
+                    needle_iter = pat.chars();
+                }
+            },
+        }
+    }
+
+    // Handle case where the pattern is a suffix of the search string
+    match needle_iter.next() {
+        Some(_) => None,
+        None => Some(text.len() - pat.len()),
     }
 }
 
@@ -1238,9 +1247,18 @@ pub(crate) fn find_comment_end(s: &str) -> Option<usize> {
     }
 }
 
+/// Whether there is what begins a comment, which can also be in a string.
+fn may_have_comment(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let slashes = text.match_indices('/');
+    slashes
+        .into_iter()
+        .any(|(i, _)| matches!(bytes.get(i + 1), Some(b'/' | b'*')))
+}
+
 /// Returns `true` if text contains any comment.
 pub(crate) fn contains_comment(text: &str) -> bool {
-    CharClasses::new(text.chars()).any(|(kind, _)| kind.is_comment())
+    may_have_comment(text) && CharClasses::new(text.chars()).any(|(kind, _)| kind.is_comment())
 }
 
 /// An iterator with any number of items looked at in advance.
@@ -1832,7 +1850,15 @@ pub(crate) fn recover_comment_removed(
     }
 }
 
-pub(crate) fn filter_normal_code(code: &str) -> String {
+pub(crate) fn filter_normal_code(code: &str) -> Cow<'_, str> {
+    if may_have_comment(code) {
+        filter_normal_code_slowly(code).into()
+    } else {
+        code.into()
+    }
+}
+
+fn filter_normal_code_slowly(code: &str) -> String {
     let mut buffer = String::with_capacity(code.len());
     LineClasses::new(code).for_each(|(kind, line)| match kind {
         FullCodeCharKind::Normal
@@ -1857,6 +1883,9 @@ pub(crate) fn filter_normal_code(code: &str) -> String {
 /// - whitespace,
 /// - '*' at the beginning of lines in block comments.
 fn changed_comment_content(orig: &str, new: &str) -> bool {
+    if !may_have_comment(orig) && !may_have_comment(new) {
+        return false;
+    }
     // Cannot write this as a fn since we cannot return types containing closures.
     let code_comment_content = |code| {
         let slices = UngroupedCommentCodeSlices::new(code);
@@ -1936,6 +1965,31 @@ fn remove_comment_header(comment: &str) -> &str {
 #[cfg(test)]
 mod test {
     use super::*;
+
+    #[test]
+    fn shortcuts_change_nothing() {
+        let parts = [
+            "a", " ", "/", "/", "*", "\"", "'", "\\", "\n", "r#", "#", "(", ",", "é",
+        ];
+        let mut seed = 1u32;
+        let mut random = |n: usize| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            (seed >> 16) as usize % n
+        };
+        for _ in 0..50_000 {
+            let text: String = (0..random(12))
+                .map(|_| parts[random(parts.len())])
+                .collect();
+            for pat in ["a", "(", ",", "/", "*", "\"", "'", "a(", "//"] {
+                let slow = find_uncommented_slowly(&text, pat);
+                assert_eq!(text.find_uncommented(pat), slow, "{pat} in {text:?}");
+            }
+            let slow = CharClasses::new(text.chars()).any(|(kind, _)| kind.is_comment());
+            assert_eq!(contains_comment(&text), slow, "{text:?}");
+            let slow = filter_normal_code_slowly(&text);
+            assert_eq!(filter_normal_code(&text), slow, "{text:?}");
+        }
+    }
 
     #[test]
     fn char_classes() {

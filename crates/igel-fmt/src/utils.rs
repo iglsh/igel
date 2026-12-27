@@ -692,7 +692,11 @@ fn get_prefix_space_width_and_end(s: &str, tab_spaces: usize) -> (usize, usize) 
 }
 
 pub(crate) fn unicode_str_width(s: &str) -> usize {
-    s.width()
+    if s.bytes().all(|b| matches!(b, b' '..=b'~')) {
+        s.len()
+    } else {
+        s.width()
+    }
 }
 
 #[cfg(test)]
