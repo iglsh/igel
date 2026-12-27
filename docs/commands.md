@@ -24,7 +24,8 @@ igl test --failed                 # Run only previously failed tests
 igl test --retries 2 --junit report.xml # Flaky-test retries with JUnit XML export
 igl bench                         # Run benchmarks across the workspace
 igl clippy -- -D warnings         # Lint the workspace's packages
-igl fmt --all -- --check          # Check workspace source formatting
+igl fmt                           # Format the workspace with the built-in formatter
+igl fmt --check                   # Show what is not formatted, and fail if anything is
 igl fix                           # Automatically apply compiler suggestions
 
 # Dependency & Workspace Management
@@ -67,6 +68,31 @@ Igel fully supports Cargo's target and package selection flags:
 Configuration aliases in `.cargo/config.toml` (such as `xtask = "run --package xtask --"`) execute as direct subcommands. Environment variables like `CARGO_PROFILE_<NAME>_<KEY>` override profile settings seamlessly.
 
 Standard status outputs are written to `stderr`, while data outputs (`metadata`, JSON streams, program output) are directed to `stdout` for clean Unix piping.
+
+## Formatting
+
+`igl fmt` formats Rust itself, in the default style of rustfmt 1.9 and for all editions; neither rustfmt nor a nightly toolchain has to be installed.
+
+```bash
+igl fmt                           # Packages of the workspace, with the modules of their targets
+igl fmt -p my-crate               # Single packages
+igl fmt src/lib.rs                # Files and their modules
+igl fmt --check                   # Write nothing, print a diff, exit non-zero if there is one
+igl fmt - < src/lib.rs            # stdin to stdout, for editors
+igl fmt - --stdin-filepath src/lib.rs # The same with the edition and rustfmt.toml of that path
+igl fmt --rustfmt                 # Use rustfmt instead
+igl fmt -- --config max_width=80  # Arguments for rustfmt select it too
+```
+
+The stable options in `rustfmt.toml` and `.rustfmt.toml` apply, as do `#[rustfmt::skip]` and its relatives. Options that need a nightly rustfmt are ignored with a warning.
+
+Before a file is written, its code and comments are compared with the original's. An item whose layout would lose something, such as a comment in an unusual place, stays as it is, and a warning names its line. A file that can't be parsed is reported and doesn't keep the others from being formatted.
+
+The output differs from rustfmt's in a few places:
+
+- Code and comments that rustfmt drops stay.
+- Where rustfmt would change its own output when run again, `igl fmt` repeats the layout until it is stable.
+- A file with `\r\n` line endings keeps them.
 
 ## Interactive Terminal Pager
 

@@ -344,7 +344,7 @@ impl Workspace {
     }
 }
 
-fn find_manifest_upwards(start: &Path) -> Option<PathBuf> {
+pub fn find_manifest_upwards(start: &Path) -> Option<PathBuf> {
     let mut cur = start.to_path_buf();
     loop {
         if let Some(candidate) = igel_common::manifest_file::find_manifest(&cur) {

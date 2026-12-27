@@ -936,6 +936,7 @@ dependencies = [
  "igel-cas",
  "igel-common",
  "igel-fingerprint",
+ "igel-fmt",
  "igel-graph",
  "igel-manifest",
  "igel-registry",
@@ -1036,6 +1037,17 @@ dependencies = [
  "tempfile",
  "thiserror",
  "walkdir 2.5.0",
+]
+
+[[package]]
+name = "igel-fmt"
+version = "2027.1.0-rc.3"
+dependencies = [
+ "rayon",
+ "tempfile",
+ "toml",
+ "unicode-ident",
+ "unicode-width",
 ]
 
 [[package]]

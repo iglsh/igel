@@ -88,7 +88,7 @@ fn short(name: &str) -> Option<&'static str> {
         "watch" => "Re-run a command whenever files change",
         "clean" => "Remove build output",
         "explain" => "Show what a build would compile, and why",
-        "fmt" => "Format the code with rustfmt",
+        "fmt" => "Format the code",
         "clippy" => "Lint the code with clippy",
         "fix" => "Apply the compiler's suggested fixes",
         "doc" => "Build the documentation",

@@ -1,0 +1,16 @@
+[package]
+name = "igel-fmt"
+description = "Rust formatter with rustfmt's default style and no dependency on rustc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+unicode-ident = "1"
+unicode-width = "0.2"
+toml.workspace = true
+rayon.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
