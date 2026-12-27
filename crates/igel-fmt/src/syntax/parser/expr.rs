@@ -525,6 +525,13 @@ impl Parser {
         outer: Restrictions,
     ) -> PResult<Box<Expr>> {
         let kind = match name {
+            kw::Move if self.look_ahead(1, |t| t.kind == TokenKind::OpenParen) => {
+                self.bump();
+                self.expect(TokenKind::OpenParen)?;
+                let value = self.parse_expr()?;
+                self.expect(TokenKind::CloseParen)?;
+                ExprKind::Move(value, lo)
+            }
             kw::Move | kw::Use | kw::Static => return self.parse_expr_closure(),
             kw::Const if self.check_const_closure() => return self.parse_expr_closure(),
             kw::Const if self.check_inline_const(0) => return self.parse_const_block(),

@@ -42,13 +42,8 @@ impl Parser {
         while !self.check(end) {
             items.push(Box::new(self.parse_item_in(ItemContext::Module)?));
         }
-        let hi = if end == TokenKind::Eof {
-            self.token.span
-        } else {
-            self.prev_token.span
-        };
         self.bump();
-        let inner_span = lo.to(hi);
+        let inner_span = lo.to(self.prev_token.span);
         Ok((attrs, items, ModSpans { inner_span }))
     }
 

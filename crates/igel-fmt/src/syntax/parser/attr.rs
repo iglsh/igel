@@ -127,8 +127,12 @@ impl Parser {
 
     fn parse_meta_item(&mut self) -> PResult<MetaItem> {
         let lo = self.token.span;
-        let unsafety = self.parse_unsafe_paren()?;
-        let path = self.parse_path(PathStyle::Mod)?;
+        // `unsafe(..)` is an item like others here.
+        let path = if self.eat_keyword(kw::Unsafe) {
+            Path::from_ident(Ident::new(kw::Unsafe, lo))
+        } else {
+            self.parse_path(PathStyle::Mod)?
+        };
         let kind = if self.eat(TokenKind::Eq) {
             MetaItemKind::NameValue(self.parse_meta_item_lit()?)
         } else if self.check(TokenKind::OpenParen) {
@@ -136,11 +140,7 @@ impl Parser {
         } else {
             MetaItemKind::Word
         };
-        if unsafety != Safety::Default {
-            self.expect(TokenKind::CloseParen)?;
-        }
         Ok(MetaItem {
-            unsafety,
             path,
             kind,
             span: lo.to(self.prev_token.span),
@@ -169,7 +169,6 @@ impl Attribute {
             },
         };
         Some(MetaItem {
-            unsafety: item.unsafety,
             path: item.path.clone(),
             kind,
             span: self.span,

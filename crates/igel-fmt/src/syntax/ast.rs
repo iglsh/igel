@@ -266,7 +266,6 @@ pub struct Crate {
 
 #[derive(Clone, Debug)]
 pub struct MetaItem {
-    pub unsafety: Safety,
     pub path: Path,
     pub kind: MetaItemKind,
     pub span: Span,
@@ -1197,6 +1196,7 @@ pub enum ModKind {
 }
 
 #[derive(Clone, Copy, Debug, Default)]
+/// Up to and with the closing brace.
 pub struct ModSpans {
     pub inner_span: Span,
 }
