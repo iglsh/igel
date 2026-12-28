@@ -1,5 +1,7 @@
 use std::borrow::Cow;
 
+use memchr::{memchr, memchr_iter};
+
 use crate::syntax::ast::{
     self, Attribute, MetaItem, MetaItemInner, MetaItemKind, Path, RestrictionKind, Visibility,
     VisibilityKind,
@@ -231,7 +233,7 @@ pub(crate) fn outer_attributes(attrs: &[ast::Attribute]) -> Vec<ast::Attribute> 
 
 #[inline]
 pub(crate) fn is_single_line(s: &str) -> bool {
-    !s.chars().any(|c| c == '\n')
+    memchr(b'\n', s.as_bytes()).is_none()
 }
 
 #[inline]
@@ -375,8 +377,7 @@ pub(crate) fn stmt_expr(stmt: &ast::Stmt) -> Option<&ast::Expr> {
 }
 
 pub(crate) fn count_newlines(input: &str) -> usize {
-    // Using bytes to omit UTF-8 decoding
-    input.bytes().filter(|&b| b == b'\n').count()
+    memchr_iter(b'\n', input.as_bytes()).count()
 }
 
 pub(crate) fn mk_sp(lo: BytePos, hi: BytePos) -> Span {
@@ -402,12 +403,38 @@ pub(crate) fn wrap_str(
     }
 }
 
+/// Whether every line is short enough even with its comments, and with bytes for columns.
+fn fits_by_len(snippet: &str, max_width: usize, shape: Shape) -> bool {
+    let bytes = snippet.as_bytes();
+    let first_len = memchr(b'\n', bytes).unwrap_or(bytes.len());
+    // A comment on the first line can make another one the first.
+    if first_len > shape.width || memchr(b'/', &bytes[..first_len]).is_some() {
+        return false;
+    }
+    if first_len == bytes.len() {
+        return true;
+    }
+    let max_len = max_width.min(shape.used_width() + shape.width);
+    let mut start = first_len + 1;
+    for end in memchr_iter(b'\n', &bytes[start..]).chain([bytes.len() - start]) {
+        let end = first_len + 1 + end;
+        if end - start > max_len {
+            return false;
+        }
+        start = end + 1;
+    }
+    memchr(b'\t', bytes).is_none()
+}
+
 pub(crate) fn filtered_str_fits(
     snippet: &str,
     max_width: usize,
     tab_spaces: usize,
     shape: Shape,
 ) -> bool {
+    if fits_by_len(snippet, max_width, shape) {
+        return true;
+    }
     let snippet = &filter_normal_code(snippet);
     if !snippet.is_empty() {
         // First line must fits with `shape.width`.
@@ -691,8 +718,19 @@ fn get_prefix_space_width_and_end(s: &str, tab_spaces: usize) -> (usize, usize) 
     (width, s.len())
 }
 
+/// Looks at all of each piece, which the compiler can do with vectors.
+pub(crate) fn is_printable_ascii(s: &str) -> bool {
+    let is_printable = |bytes: &[u8]| {
+        bytes
+            .iter()
+            .fold(true, |all, b| all & matches!(b, b' '..=b'~'))
+    };
+    let (chunks, rest) = s.as_bytes().as_chunks::<16>();
+    chunks.iter().all(|chunk| is_printable(chunk)) && is_printable(rest)
+}
+
 pub(crate) fn unicode_str_width(s: &str) -> usize {
-    if s.bytes().all(|b| matches!(b, b' '..=b'~')) {
+    if is_printable_ascii(s) {
         s.len()
     } else {
         s.width()

@@ -1,11 +1,14 @@
 //! Formatting of one file, or of a piece of code inside a macro or comment.
 
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::cmp::min;
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 use std::sync::Once;
+
+use memchr::memchr;
 
 use crate::comment::LineClasses;
 use crate::config::{Config, NewlineStyle};
@@ -368,9 +371,12 @@ fn format_once(
 }
 
 /// Without byte order mark and carriage returns at the end of lines.
-fn normalize(text: &str) -> String {
+fn normalize(text: &str) -> Cow<'_, str> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    text.replace("\r\n", "\n")
+    match memchr(b'\r', text.as_bytes()) {
+        Some(_) => text.replace("\r\n", "\n").into(),
+        None => text.into(),
+    }
 }
 
 /// `formatted` with the ends of lines that `style` asks for. `Auto` takes those of the first

@@ -222,20 +222,21 @@ fn hash(value: impl Hash) -> u64 {
 
 /// The content of a comment without what depends on its layout.
 fn comment_content(text: &str) -> u64 {
-    let mut hasher = DefaultHasher::new();
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
     for c in text.chars() {
         if !c.is_whitespace() && c != '*' && c != '/' {
-            c.hash(&mut hasher);
+            hash = (hash ^ u64::from(c)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+            hash ^= hash >> 32;
         }
     }
-    hasher.finish()
+    hash
 }
 
 impl<'a> Code<'a> {
     fn new(tokens: &'a TokenBuf, merges_imports: bool) -> Code<'a> {
         let mut code = Code {
-            words: Vec::with_capacity(tokens.tokens.len() * 5 / 4),
-            at: Vec::with_capacity(tokens.tokens.len() * 5 / 4),
+            words: Vec::with_capacity(tokens.tokens.len() * 3 / 2),
+            at: Vec::with_capacity(tokens.tokens.len() * 3 / 2),
             closing: Vec::new(),
             sorted: Vec::new(),
             comments: Vec::new(),
@@ -324,8 +325,9 @@ impl<'a> Code<'a> {
     /// Moves imports, `extern crate` and `mod name;` with their attributes to `sorted`, and takes
     /// `derive`s apart, which can be merged.
     fn take_sorted_items(&mut self, edition: Edition) {
-        let words = std::mem::take(&mut self.words);
-        let at = std::mem::take(&mut self.at);
+        let len = self.words.len();
+        let words = std::mem::replace(&mut self.words, Vec::with_capacity(len));
+        let at = std::mem::replace(&mut self.at, Vec::with_capacity(len));
         let mut i = 0;
         while i < words.len() {
             if let Some(end) = self.take_derive(&words, &at, i) {

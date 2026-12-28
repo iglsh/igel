@@ -303,14 +303,17 @@ fn rewrite_match_arm(
         new_line_guard,
     )?;
 
-    let lhs_str = combine_strs_with_missing_comments(
-        context,
-        &attrs_str,
-        &format!("{pipe_str}{pats_str}{guard_str}"),
-        missing_span,
-        shape,
-        false,
-    )?;
+    let mut lhs_str = [pipe_str, &pats_str, &guard_str].concat();
+    if !arm.attrs.is_empty() {
+        lhs_str = combine_strs_with_missing_comments(
+            context,
+            &attrs_str,
+            &lhs_str,
+            missing_span,
+            shape,
+            false,
+        )?;
+    }
 
     let arrow_span = mk_sp(
         arm.pat.span.hi(),
@@ -420,7 +423,7 @@ pub(crate) fn rewrite_match_body(
             _ => " ",
         };
 
-        Ok(format!("{} =>{}{}{}", pats_str, block_sep, body_str, comma))
+        Ok([pats_str, " =>", block_sep, body_str, comma].concat())
     };
 
     let next_line_indent = if !is_block || is_empty_block {

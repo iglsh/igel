@@ -1186,7 +1186,12 @@ pub(crate) fn convert_try_mac(mac: &ast::MacCall) -> Option<ast::Expr> {
 }
 
 pub(crate) fn macro_style(mac: &ast::MacCall, context: &RewriteContext<'_>) -> Delimiter {
-    let snippet = context.snippet(mac.span());
+    // Up to the first delimiter, as the arguments can be long.
+    let up_to_args = mk_sp(mac.span().lo(), mac.args.dspan.open.hi());
+    let snippet = match mac.args.dspan.open.is_empty() {
+        true => context.snippet(mac.span()),
+        false => context.snippet(up_to_args),
+    };
     let paren_pos = snippet.find_uncommented("(").unwrap_or(usize::MAX);
     let bracket_pos = snippet.find_uncommented("[").unwrap_or(usize::MAX);
     let brace_pos = snippet.find_uncommented("{").unwrap_or(usize::MAX);

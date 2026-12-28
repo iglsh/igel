@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::iter;
 
-use memchr::memchr_iter;
+use memchr::{memchr, memchr_iter, memmem};
 
 use crate::syntax::span::Span;
 
@@ -164,8 +164,11 @@ pub(crate) fn combine_strs_with_missing_comments(
     shape: Shape,
     allow_extend: bool,
 ) -> RewriteResult {
+    if prev_str.is_empty() && memchr(b'/', context.snippet(span).as_bytes()).is_none() {
+        return Ok(next_str.to_owned());
+    }
     let mut result =
-        String::with_capacity(prev_str.len() + next_str.len() + shape.indent.width() + 128);
+        String::with_capacity(prev_str.len() + next_str.len() + shape.indent.width() + 2);
     result.push_str(prev_str);
     let mut allow_one_line = !prev_str.contains('\n') && !next_str.contains('\n');
     let first_sep =
@@ -1188,7 +1191,10 @@ pub(crate) trait FindUncommented {
 
 impl FindUncommented for str {
     fn find_uncommented(&self, pat: &str) -> Option<usize> {
-        let first = self.find(pat)?;
+        let first = match pat.as_bytes() {
+            [byte] => memchr(*byte, self.as_bytes())?,
+            pat => memmem::find(self.as_bytes(), pat)?,
+        };
         if pat.len() == 1 {
             return find_byte_uncommented(self, pat.as_bytes()[0], first);
         }

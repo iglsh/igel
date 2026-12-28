@@ -19,7 +19,7 @@ use crate::syntax::ast::{
 use crate::syntax::span::{BytePos, Span};
 use crate::syntax::symbol::kw;
 use crate::syntax::token::Delimiter;
-use crate::utils::mk_sp;
+use crate::utils::{is_printable_ascii, mk_sp};
 
 /// The text of `expr` if the layout is the same in this shape.
 pub(crate) fn unchanged_expr(
@@ -86,7 +86,7 @@ fn unchanged(
         config: context.config,
         context,
     };
-    if !text.bytes().all(|b| matches!(b, b' '..=b'~')) {
+    if !is_printable_ascii(text) {
         return None;
     }
     let need = need(&line)?;

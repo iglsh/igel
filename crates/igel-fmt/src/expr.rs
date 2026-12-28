@@ -434,6 +434,9 @@ fn lay_out_expr(
     expr_rw
         .map(|expr_str| recover_comment_removed(expr_str, expr.span, context))
         .and_then(|expr_str| {
+            if expr.attrs.is_empty() {
+                return Ok(expr_str);
+            }
             let attrs = outer_attributes(&expr.attrs);
             let attrs_str = attrs.rewrite_result(context, shape)?;
             let span = mk_sp(
@@ -1639,6 +1642,13 @@ pub(crate) fn is_nested_call(expr: &ast::Expr) -> bool {
 /// trailing comma. This function is used when rewriting macro, as adding or removing a trailing
 /// comma from macro can potentially break the code.
 pub(crate) fn span_ends_with_comma(context: &RewriteContext<'_>, span: Span) -> bool {
+    if !context.snippet_provider.may_have_comment(span) {
+        let text = context.snippet(span).trim_end();
+        let text = text
+            .strip_suffix([')', '}', ']'])
+            .map_or(text, str::trim_end);
+        return text.ends_with(',');
+    }
     let mut result: bool = Default::default();
     let mut prev_char: char = Default::default();
     let closing_delimiters = &[')', '}', ']'];
@@ -1906,8 +1916,8 @@ fn rewrite_struct_lit(
         let tactic = struct_lit_tactic(h_shape, context, &item_vec);
         let nested_shape = shape_for_tactic(tactic, h_shape, v_shape);
 
-        let ends_with_comma = span_ends_with_comma(context, span);
-        let force_no_trailing_comma = context.inside_macro() && !ends_with_comma;
+        let force_no_trailing_comma =
+            context.inside_macro() && !span_ends_with_comma(context, span);
 
         let fmt = struct_lit_formatting(
             nested_shape,
@@ -2354,6 +2364,7 @@ fn choose_rhs<R: Rewrite>(
         _ => {
             // Expression did not fit on the same line as the identifier.
             // Try splitting the line and see if that works better.
+            let before_space_str = if has_rhs_comment { "" } else { " " };
             let new_shape = shape_from_rhs_tactic(context, shape, rhs_tactics)
                 // TODO(ding-young) Ideally, we can replace unknown_error() with max_width_error(),
                 // but this requires either implementing the Spanned trait for ast::GenericBounds
@@ -2364,7 +2375,6 @@ fn choose_rhs<R: Rewrite>(
                 .indent
                 .block_indent(context.config)
                 .to_string_with_newline(context.config);
-            let before_space_str = if has_rhs_comment { "" } else { " " };
 
             match (orig_rhs, new_rhs) {
                 (Ok(ref orig_rhs), Ok(ref new_rhs))

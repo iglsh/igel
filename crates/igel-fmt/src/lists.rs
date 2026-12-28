@@ -3,6 +3,8 @@
 use std::cmp;
 use std::iter::Peekable;
 
+use memchr::memchr;
+
 use crate::syntax::span::{BytePos, Span};
 
 use crate::comment::{FindUncommented, find_comment_end, rewrite_comment};
@@ -287,15 +289,15 @@ where
 
         // Item string may be multi-line. Its length (used for block comment alignment)
         // should be only the length of the last line.
-        let item_last_line = if item.is_multiline() {
-            inner_item.lines().last().unwrap_or("")
-        } else {
-            inner_item.as_ref()
+        let item_last_line_width = || {
+            let last_line = inner_item.lines().next_back().unwrap_or("");
+            let width = unicode_str_width(last_line) + item_sep_len;
+            if last_line.starts_with(&**indent_str) {
+                width - unicode_str_width(indent_str)
+            } else {
+                width
+            }
         };
-        let mut item_last_line_width = unicode_str_width(item_last_line) + item_sep_len;
-        if item_last_line.starts_with(&**indent_str) {
-            item_last_line_width -= unicode_str_width(indent_str);
-        }
 
         if !item.is_substantial() {
             continue;
@@ -436,7 +438,7 @@ where
                     max_width + 2
                 } else {
                     // 1 = space between item and comment.
-                    item_last_line_width + 1
+                    item_last_line_width() + 1
                 };
                 let width = formatting.shape.width.checked_sub(overhead).unwrap_or(1);
                 let offset = formatting.shape.indent + overhead;
@@ -511,7 +513,7 @@ where
         }
 
         prev_item_had_post_comment = item.post_comment.is_some();
-        prev_item_is_nested_import = inner_item.contains("::");
+        prev_item_is_nested_import = formatting.nested && inner_item.contains("::");
     }
 
     Ok(result)
@@ -571,6 +573,9 @@ where
 }
 
 pub(crate) fn extract_pre_comment(pre_snippet: &str) -> (Option<String>, ListItemCommentStyle) {
+    if memchr(b'/', pre_snippet.as_bytes()).is_none() {
+        return (None, ListItemCommentStyle::None);
+    }
     let trimmed_pre_snippet = pre_snippet.trim();
     // Both start and end are checked to support keeping a block comment inline with
     // the item, even if there are preceding line comments, while still supporting
@@ -611,6 +616,9 @@ pub(crate) fn extract_post_comment(
     separator: &str,
     is_last: bool,
 ) -> Option<String> {
+    if memchr(b'/', &post_snippet.as_bytes()[..comment_end]).is_none() {
+        return None;
+    }
     let white_space: &[_] = &[' ', '\t'];
 
     // Cleanup post-comment: strip separators and whitespace.
@@ -666,7 +674,8 @@ pub(crate) fn get_comment_end(
             .unwrap_or(post_snippet.len());
     }
 
-    let mut block_open_index = post_snippet.find("/*");
+    let mut block_open_index =
+        memchr(b'/', post_snippet.as_bytes()).and_then(|_| post_snippet.find("/*"));
     // check if it really is a block comment (and not `//*` or a nested comment)
     if let Some(i) = block_open_index {
         match post_snippet.find('/') {
@@ -675,7 +684,7 @@ pub(crate) fn get_comment_end(
             _ => (),
         }
     }
-    let newline_index = post_snippet.find('\n');
+    let newline_index = memchr(b'\n', post_snippet.as_bytes());
     if let Some(separator_index) = post_snippet.find_uncommented(separator) {
         match (block_open_index, newline_index) {
             // Separator before comment, with the next item on same line.

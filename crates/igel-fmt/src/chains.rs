@@ -310,7 +310,7 @@ impl Rewrite for ChainItem<'_> {
             ChainItemKind::MethodCall(ident, ref types, exprs) => {
                 Self::rewrite_method_call(ident, types, exprs, self.span, context, shape)?
             }
-            ChainItemKind::StructField(ident) => format!(".{}", rewrite_ident(context, ident)),
+            ChainItemKind::StructField(ident) => [".", rewrite_ident(context, ident)].concat(),
             ChainItemKind::TupleField { field, is_nested } => format!(
                 "{}.{}",
                 if is_nested && context.config.style_edition() <= StyleEdition::Edition2021 {
@@ -327,7 +327,9 @@ impl Rewrite for ChainItem<'_> {
                 rewrite_comment(comment, false, shape, context.config)?
             }
         };
-        Ok(format!("{rewrite}{}", "?".repeat(self.tries)))
+        let mut rewrite = rewrite;
+        rewrite.extend(std::iter::repeat_n('?', self.tries));
+        Ok(rewrite)
     }
 }
 
@@ -367,7 +369,7 @@ impl<'a> ChainItem<'a> {
 
             format!("::<{}>", type_list.join(", "))
         };
-        let callee_str = format!(".{}{}", rewrite_ident(context, method_name), type_str);
+        let callee_str = [".", rewrite_ident(context, method_name), &type_str].concat();
         rewrite_call(context, &callee_str, args, span, shape)
     }
 }
@@ -420,6 +422,9 @@ impl<'a> Chain<'a> {
             children: &mut Vec<ChainItem<'_>>,
         ) {
             let white_spaces = &[' ', '\t'];
+            if !post_comment_snippet.contains('/') {
+                return;
+            }
             if post_comment_snippet
                 .trim_matches(white_spaces)
                 .starts_with('\n')
@@ -463,8 +468,10 @@ impl<'a> Chain<'a> {
             // Pre-comment
             if handle_comment {
                 let pre_comment_span = mk_sp(prev_span_end, chain_item.span.lo());
-                let pre_comment_snippet = trim_tries(context.snippet(pre_comment_span));
-                if let (Some(pre_comment), _) = extract_pre_comment(&pre_comment_snippet)
+                let pre_comment_snippet = context.snippet(pre_comment_span);
+                if pre_comment_snippet.contains('/')
+                    && let pre_comment_snippet = trim_tries(pre_comment_snippet)
+                    && let (Some(pre_comment), _) = extract_pre_comment(&pre_comment_snippet)
                     && !pre_comment.is_empty()
                 {
                     children.push(ChainItem::comment(
