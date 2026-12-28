@@ -2,6 +2,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::cmp::min;
+use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 use std::sync::Once;
@@ -10,6 +11,9 @@ use crate::comment::LineClasses;
 use crate::config::{Config, NewlineStyle};
 use crate::keep::keep_item_at;
 use crate::layouts::Layouts;
+use crate::macro_args::ParsedMacroArgs;
+use crate::macros::parse_args_of;
+use crate::rewrite::RewriteContext;
 use crate::shape::Indent;
 use crate::skip::SkipContext;
 use crate::source_map::SnippetProvider;
@@ -30,6 +34,8 @@ pub(crate) struct FormatReport(Rc<Findings>);
 #[derive(Default)]
 struct Findings {
     layouts: Rc<Layouts>,
+    /// Of the macro calls by where their arguments start.
+    macro_args: RefCell<HashMap<BytePos, Option<Rc<ParsedMacroArgs>>>>,
     /// Grows with everything that happens apart from the output.
     effects: Cell<usize>,
     lost_comment: Cell<bool>,
@@ -66,6 +72,21 @@ impl FormatReport {
 
     pub(crate) fn layouts(&self) -> &Layouts {
         &self.0.layouts
+    }
+
+    /// The parsed arguments of a macro call.
+    pub(crate) fn macro_args(
+        &self,
+        context: &RewriteContext<'_>,
+        mac: &ast::MacCall,
+    ) -> Option<Rc<ParsedMacroArgs>> {
+        let start = mac.args.dspan.open.lo();
+        if let Some(args) = self.0.macro_args.borrow().get(&start) {
+            return args.clone();
+        }
+        let args = parse_args_of(context, mac).map(Rc::new);
+        self.0.macro_args.borrow_mut().insert(start, args.clone());
+        args
     }
 
     pub(crate) fn effects(&self) -> usize {

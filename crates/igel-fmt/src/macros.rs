@@ -26,6 +26,7 @@ use crate::config::StyleEdition;
 use crate::config::*;
 use crate::expr::{RhsAssignKind, rewrite_array, rewrite_assign_rhs};
 use crate::header::{HeaderPart, format_header};
+use crate::flat::{or_lay_out, unchanged_macro};
 use crate::lists::{ListFormatting, itemize_list, write_list};
 use crate::macro_args::{ParsedMacroArgs, parse_expr, parse_lazy_static, parse_macro_args};
 use crate::overflow;
@@ -99,6 +100,17 @@ impl Rewrite for MacroArg {
     }
 }
 
+/// The arguments of a macro call, or `None` if they are no code of a known kind.
+pub(crate) fn parse_args_of(
+    context: &RewriteContext<'_>,
+    mac: &ast::MacCall,
+) -> Option<ParsedMacroArgs> {
+    let is_forced_bracket = FORCED_BRACKET_MACROS
+        .iter()
+        .any(|name| name.strip_suffix('!') == Some(context.snippet(mac.path.span)));
+    parse_macro_args(context, mac.args.tokens.clone(), is_forced_bracket)
+}
+
 /// Rewrite macro name without using pretty-printer if possible.
 fn rewrite_macro_name(context: &RewriteContext<'_>, path: &ast::Path) -> String {
     if path.segments.len() == 1 {
@@ -160,6 +172,19 @@ pub(crate) fn rewrite_macro(
     shape: Shape,
     position: MacroPosition,
 ) -> RewriteResult {
+    let unchanged = match position {
+        MacroPosition::Item => None,
+        _ => unchanged_macro(mac, context, shape),
+    };
+    or_lay_out(unchanged, || lay_out_macro(mac, context, shape, position))
+}
+
+fn lay_out_macro(
+    mac: &ast::MacCall,
+    context: &RewriteContext<'_>,
+    shape: Shape,
+    position: MacroPosition,
+) -> RewriteResult {
     let should_skip = context
         .skip_context
         .macros
@@ -174,7 +199,7 @@ pub(crate) fn rewrite_macro(
         match result {
             Err(..) => {
                 context.macro_rewrite_failure.replace(true);
-    context.report.note_effect();
+                context.report.note_effect();
                 Err(RewriteError::MacroFailure {
                     kind: MacroErrorKind::Unknown,
                     span: mac.span(),
@@ -182,7 +207,7 @@ pub(crate) fn rewrite_macro(
             }
             Ok(Err(e)) => {
                 context.macro_rewrite_failure.replace(true);
-    context.report.note_effect();
+                context.report.note_effect();
                 Err(e)
             }
             Ok(rw) => rw,
@@ -250,12 +275,19 @@ fn rewrite_macro_inner(
         "expect `context.inside_macro() == true`"
     );
 
-    let ParsedMacroArgs {
-        args: arg_vec,
-        vec_with_semi,
-        trailing_comma,
-    } = match parse_macro_args(context, ts, style, is_forced_bracket) {
-        Some(args) => args,
+    let parsed = if style == Delimiter::Brace {
+        None
+    } else {
+        context.report.macro_args(context, mac)
+    };
+    let (arg_vec, vec_with_semi, trailing_comma) = match &parsed {
+        // What is in braces stays as it is.
+        _ if style == Delimiter::Brace => (&[][..], false, false),
+        Some(parsed) => (
+            &parsed.args[..],
+            parsed.vec_with_semi,
+            parsed.trailing_comma,
+        ),
         None => {
             return return_macro_parse_failure_fallback(
                 context,
@@ -269,7 +301,7 @@ fn rewrite_macro_inner(
     if !arg_vec.is_empty() && arg_vec.iter().all(MacroArg::is_item) {
         return rewrite_macro_with_items(
             context,
-            &arg_vec,
+            arg_vec,
             &macro_name,
             shape,
             style,
@@ -358,7 +390,7 @@ fn rewrite_macro_inner(
 fn handle_vec_semi(
     context: &RewriteContext<'_>,
     shape: Shape,
-    arg_vec: Vec<MacroArg>,
+    arg_vec: &[MacroArg],
     macro_name: String,
     delim_token: Delimiter,
     span: Span,
