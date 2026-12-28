@@ -1,9 +1,7 @@
 //! Interned names. Keywords have fixed indices, so that telling them apart is one comparison.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::fmt;
-use std::hash::{BuildHasherDefault, Hasher};
 use std::marker::PhantomData;
 
 use super::span::Span;
@@ -12,54 +10,81 @@ use super::span::Span;
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Symbol(u32, PhantomData<*const ()>);
 
-/// FNV-1a: names are short.
-#[derive(Clone, Copy)]
-struct NameHasher(u64);
-
-impl Default for NameHasher {
-    fn default() -> Self {
-        NameHasher(0xcbf2_9ce4_8422_2325)
+/// Names are short, so this takes them eight bytes at a time.
+fn hash(name: &[u8]) -> u32 {
+    let mix = |hash: u64, part: u64| {
+        let product = u128::from(hash ^ part) * 0x9e37_79b9_7f4a_7c15;
+        (product as u64) ^ (product >> 64) as u64
+    };
+    let mut hash = name.len() as u64 ^ 0x243f_6a88_85a3_08d3;
+    let mut chunks = name.chunks_exact(8);
+    for chunk in &mut chunks {
+        hash = mix(hash, u64::from_le_bytes(chunk.try_into().unwrap()));
     }
-}
-
-impl Hasher for NameHasher {
-    fn write(&mut self, bytes: &[u8]) {
-        for b in bytes {
-            self.0 = (self.0 ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3);
-        }
+    let mut last = 0;
+    for byte in chunks.remainder() {
+        last = last << 8 | u64::from(*byte);
     }
-
-    fn finish(&self) -> u64 {
-        self.0
-    }
+    hash = mix(hash, last);
+    (hash ^ hash >> 32) as u32
 }
 
 struct Interner {
     /// Leaked: a thread keeps each distinct name once, for as long as the process runs.
     names: Vec<&'static str>,
-    index: HashMap<&'static str, u32, BuildHasherDefault<NameHasher>>,
+    /// The hash of a name and its place in `names`, at the first free slot from that of its hash
+    /// on. At most half of the slots are taken.
+    slots: Vec<Option<(u32, u32)>>,
 }
 
 impl Interner {
     fn new() -> Interner {
-        let names = PREDEFINED.to_vec();
-        let index = names
-            .iter()
-            .enumerate()
-            .map(|(i, n)| (*n, i as u32))
-            .collect();
-        Interner { names, index }
+        let mut interner = Interner {
+            names: Vec::with_capacity(1024),
+            slots: vec![None; 4096],
+        };
+        for name in PREDEFINED {
+            interner.intern(name);
+        }
+        interner
     }
 
     fn intern(&mut self, name: &str) -> u32 {
-        if let Some(i) = self.index.get(name) {
-            return *i;
+        let hash = hash(name.as_bytes());
+        let mut slot = self.first_slot(hash);
+        while let Some((other_hash, i)) = self.slots[slot] {
+            if other_hash == hash && self.names[i as usize] == name {
+                return i;
+            }
+            slot = self.next_slot(slot);
         }
         let i = self.names.len() as u32;
-        let name: &'static str = Box::leak(name.into());
-        self.names.push(name);
-        self.index.insert(name, i);
+        self.names.push(Box::leak(name.into()));
+        self.slots[slot] = Some((hash, i));
+        if self.names.len() * 2 > self.slots.len() {
+            self.grow();
+        }
         i
+    }
+
+    fn first_slot(&self, hash: u32) -> usize {
+        hash as usize & (self.slots.len() - 1)
+    }
+
+    fn next_slot(&self, slot: usize) -> usize {
+        (slot + 1) & (self.slots.len() - 1)
+    }
+
+    fn grow(&mut self) {
+        let len = self.slots.len() * 4;
+        let taken = std::mem::replace(&mut self.slots, vec![None; len]);
+        for entry in taken.into_iter().flatten() {
+            let mut slot = self.first_slot(entry.0);
+            while self.slots[slot].is_some() {
+                slot = self.next_slot(slot);
+            }
+            self.slots[slot] = Some(entry);
+        }
     }
 }
 

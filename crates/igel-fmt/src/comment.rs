@@ -1420,6 +1420,7 @@ impl FullCodeCharKind {
     }
 
     /// Returns true if the character is inside a comment
+    #[cfg(test)]
     pub(crate) fn inside_comment(self) -> bool {
         match self {
             FullCodeCharKind::InComment
@@ -1440,6 +1441,7 @@ impl FullCodeCharKind {
             || self == FullCodeCharKind::StartStringCommented
     }
 
+    #[cfg(test)]
     fn to_codecharkind(self) -> CodeCharKind {
         if self.is_comment() {
             CodeCharKind::Comment

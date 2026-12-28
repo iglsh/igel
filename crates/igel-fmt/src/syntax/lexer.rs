@@ -3,6 +3,7 @@
 
 use std::rc::Rc;
 
+use memchr::{memchr, memchr2};
 use unicode_ident::{is_xid_continue, is_xid_start};
 
 use super::ast::AttrStyle;
@@ -43,29 +44,33 @@ pub(crate) fn lex_until_error(src: Rc<str>, edition: Edition) -> (TokenBuf, Opti
         lexer.next_token()
     });
     loop {
-        let token = next.unwrap_or_else(|e| {
-            error.get_or_insert(e);
-            Token {
-                kind: TokenKind::Eof,
-                span: Span::default(),
+        let token = match next {
+            Ok(token) => token,
+            Err(e) => {
+                error.get_or_insert(e);
+                Token::new(TokenKind::Eof, Span::default())
             }
-        });
-        if token.kind.open_delim().is_some() {
-            open.push(tokens.len());
-        } else if let Some(delim) = token.kind.close_delim() {
-            match open.pop() {
-                Some(i) if tokens_delim(&tokens, i) == Some(delim) => {
-                    closing[i] = tokens.len() as u32;
-                }
-                _ => {
-                    let e = SyntaxError::new("unexpected closing delimiter", token.span);
-                    error.get_or_insert(e);
+        };
+        match token.kind {
+            TokenKind::OpenParen | TokenKind::OpenBrace | TokenKind::OpenBracket => {
+                open.push(tokens.len());
+            }
+            TokenKind::CloseParen | TokenKind::CloseBrace | TokenKind::CloseBracket => {
+                match open.pop() {
+                    Some(i) if tokens_delim(&tokens, i) == token.kind.close_delim() => {
+                        closing[i] = tokens.len() as u32;
+                    }
+                    _ => {
+                        let e = SyntaxError::new("unexpected closing delimiter", token.span);
+                        error.get_or_insert(e);
+                    }
                 }
             }
+            _ => {}
         }
         tokens.push(token);
         closing.push(0);
-        if token.kind == TokenKind::Eof {
+        if matches!(token.kind, TokenKind::Eof) {
             break;
         }
         next = lexer.next_token();
@@ -149,10 +154,7 @@ pub fn trivia_len(text: &str) -> Option<usize> {
 }
 
 fn line_end(bytes: &[u8], pos: usize) -> usize {
-    bytes[pos..]
-        .iter()
-        .position(|b| *b == b'\n')
-        .map_or(bytes.len(), |n| pos + n)
+    memchr(b'\n', &bytes[pos..]).map_or(bytes.len(), |n| pos + n)
 }
 
 fn line_doc_style(comment: &[u8]) -> Option<AttrStyle> {
@@ -207,6 +209,17 @@ pub fn is_id_continue(c: char) -> bool {
     is_xid_continue(c)
 }
 
+/// The ASCII characters a name can have after the first.
+const IS_IN_NAME: [bool; 256] = {
+    let mut table = [false; 256];
+    let mut i = 0;
+    while i < 128 {
+        table[i] = (i as u8).is_ascii_alphanumeric() || i as u8 == b'_';
+        i += 1;
+    }
+    table
+};
+
 struct Lexer<'a> {
     src: &'a str,
     bytes: &'a [u8],
@@ -239,10 +252,16 @@ impl Lexer<'_> {
         ))
     }
 
+    #[inline]
     fn next_token(&mut self) -> PResult<Token> {
-        match trivia_len(&self.src[self.pos..]) {
-            Some(n) => self.pos += n,
-            None => return self.error("unterminated block comment", self.pos),
+        while let Some(b' ' | b'\n') = self.bytes.get(self.pos) {
+            self.pos += 1;
+        }
+        if let Some(b'/' | b'\t'..=b'\r' | 0x80..) = self.bytes.get(self.pos) {
+            match trivia_len(&self.src[self.pos..]) {
+                Some(n) => self.pos += n,
+                None => return self.error("unterminated block comment", self.pos),
+            }
         }
         let start = self.pos;
         let kind = self.token_kind()?;
@@ -255,137 +274,168 @@ impl Lexer<'_> {
         if start == self.bytes.len() {
             return Ok(Eof);
         }
-        let (kind, len) = match (self.byte(0), self.byte(1), self.byte(2)) {
-            (b'/', b'/', _) => {
-                let style = line_doc_style(&self.bytes[start..]).unwrap_or(AttrStyle::Outer);
-                self.pos = line_end(self.bytes, start);
-                return Ok(DocComment(CommentKind::Line, style));
+        // The longer of two operators that start in the same way.
+        let either = |byte: u8, longer: TokenKind, shorter: TokenKind| {
+            if self.byte(1) == byte {
+                (longer, 2)
+            } else {
+                (shorter, 1)
             }
-            (b'/', b'*', _) => {
-                let rest = &self.bytes[start..];
-                let style = block_doc_style(rest).unwrap_or(AttrStyle::Outer);
-                let Some(len) = block_comment_len(rest) else {
-                    return self.error("unterminated block doc-comment", start);
-                };
-                self.pos += len;
-                return Ok(DocComment(CommentKind::Block, style));
-            }
-            (b'0'..=b'9', ..) => return self.number(),
-            (b'"', ..) => {
+        };
+        let (kind, len) = match self.bytes[start] {
+            b'a'..=b'z' | b'A'..=b'Z' | b'_' => return self.ident_or_prefixed(),
+            b'0'..=b'9' => return self.number(),
+            b'"' => {
                 self.pos += 1;
                 return self.string(LitKind::Str, start);
             }
-            (b'\'', ..) => return self.lifetime_or_char(),
-            (b'b', b'\'', _) => {
-                self.pos += 2;
-                return self.char_literal(LitKind::Byte, start);
-            }
-            (b'b', b'"', _) => {
-                self.pos += 2;
-                return self.string(LitKind::ByteStr, start);
-            }
-            (b'b', b'r', b'"' | b'#') => {
-                self.pos += 2;
-                return self.raw_string(LitKind::ByteStrRaw, start);
-            }
-            (b'c', b'"', _) if self.edition >= Edition::Edition2021 => {
-                self.pos += 2;
-                return self.string(LitKind::CStr, start);
-            }
-            (b'c', b'r', b'"' | b'#') if self.edition >= Edition::Edition2021 => {
-                self.pos += 2;
-                return self.raw_string(LitKind::CStrRaw, start);
-            }
-            (b'r', b'"', _) => {
-                self.pos += 1;
-                return self.raw_string(LitKind::StrRaw, start);
-            }
-            (b'r', b'#', _) => {
-                if self.starts_ident(start + 2) {
-                    self.pos += 2;
-                    let name = self.eat_ident();
-                    return Ok(Ident(name, true));
+            b'\'' => return self.lifetime_or_char(),
+            b'(' => (OpenParen, 1),
+            b')' => (CloseParen, 1),
+            b'{' => (OpenBrace, 1),
+            b'}' => (CloseBrace, 1),
+            b'[' => (OpenBracket, 1),
+            b']' => (CloseBracket, 1),
+            b',' => (Comma, 1),
+            b';' => (Semi, 1),
+            b'$' => (Dollar, 1),
+            b'?' => (Question, 1),
+            b'@' => (At, 1),
+            b'~' => (Tilde, 1),
+            b'.' => match (self.byte(1), self.byte(2)) {
+                (b'.', b'.') => (DotDotDot, 3),
+                (b'.', b'=') => (DotDotEq, 3),
+                (b'.', _) => (DotDot, 2),
+                _ => (Dot, 1),
+            },
+            b':' => either(b':', PathSep, Colon),
+            b'=' => match self.byte(1) {
+                b'=' => (EqEq, 2),
+                b'>' => (FatArrow, 2),
+                _ => (Eq, 1),
+            },
+            b'&' => match self.byte(1) {
+                b'&' => (AndAnd, 2),
+                b'=' => (AndEq, 2),
+                _ => (And, 1),
+            },
+            b'|' => match self.byte(1) {
+                b'|' => (OrOr, 2),
+                b'=' => (OrEq, 2),
+                _ => (Or, 1),
+            },
+            b'-' => match self.byte(1) {
+                b'>' => (RArrow, 2),
+                b'=' => (MinusEq, 2),
+                _ => (Minus, 1),
+            },
+            b'<' => match (self.byte(1), self.byte(2)) {
+                (b'<', b'=') => (ShlEq, 3),
+                (b'<', _) => (Shl, 2),
+                (b'-', _) => (LArrow, 2),
+                (b'=', _) => (Le, 2),
+                _ => (Lt, 1),
+            },
+            b'>' => match (self.byte(1), self.byte(2)) {
+                (b'>', b'=') => (ShrEq, 3),
+                (b'>', _) => (Shr, 2),
+                (b'=', _) => (Ge, 2),
+                _ => (Gt, 1),
+            },
+            b'!' => either(b'=', Ne, Bang),
+            b'+' => either(b'=', PlusEq, Plus),
+            b'*' => either(b'=', StarEq, Star),
+            b'%' => either(b'=', PercentEq, Percent),
+            b'^' => either(b'=', CaretEq, Caret),
+            b'/' => match self.byte(1) {
+                b'/' => {
+                    let style = line_doc_style(&self.bytes[start..]).unwrap_or(AttrStyle::Outer);
+                    self.pos = line_end(self.bytes, start);
+                    return Ok(DocComment(CommentKind::Line, style));
                 }
-                self.pos += 1;
-                return self.raw_string(LitKind::StrRaw, start);
+                b'*' => {
+                    let rest = &self.bytes[start..];
+                    let style = block_doc_style(rest).unwrap_or(AttrStyle::Outer);
+                    let Some(len) = block_comment_len(rest) else {
+                        return self.error("unterminated block doc-comment", start);
+                    };
+                    self.pos += len;
+                    return Ok(DocComment(CommentKind::Block, style));
+                }
+                b'=' => (SlashEq, 2),
+                _ => (Slash, 1),
+            },
+            b'#' => {
+                if matches!(self.byte(1), b'"' | b'#') && self.edition >= Edition::Edition2024 {
+                    self.pos += 2;
+                    return self.error("this token is reserved in the 2024 edition", start);
+                }
+                (Pound, 1)
             }
-            (b'a'..=b'z' | b'A'..=b'Z' | b'_', ..) => return self.ident(),
-            (b'.', b'.', b'.') => (DotDotDot, 3),
-            (b'.', b'.', b'=') => (DotDotEq, 3),
-            (b'.', b'.', _) => (DotDot, 2),
-            (b'<', b'<', b'=') => (ShlEq, 3),
-            (b'>', b'>', b'=') => (ShrEq, 3),
-            (b'<', b'<', _) => (Shl, 2),
-            (b'>', b'>', _) => (Shr, 2),
-            (b'<', b'-', _) => (LArrow, 2),
-            (b'<', b'=', _) => (Le, 2),
-            (b'>', b'=', _) => (Ge, 2),
-            (b'=', b'=', _) => (EqEq, 2),
-            (b'=', b'>', _) => (FatArrow, 2),
-            (b'!', b'=', _) => (Ne, 2),
-            (b'&', b'&', _) => (AndAnd, 2),
-            (b'|', b'|', _) => (OrOr, 2),
-            (b'-', b'>', _) => (RArrow, 2),
-            (b':', b':', _) => (PathSep, 2),
-            (b'+', b'=', _) => (PlusEq, 2),
-            (b'-', b'=', _) => (MinusEq, 2),
-            (b'*', b'=', _) => (StarEq, 2),
-            (b'/', b'=', _) => (SlashEq, 2),
-            (b'%', b'=', _) => (PercentEq, 2),
-            (b'^', b'=', _) => (CaretEq, 2),
-            (b'&', b'=', _) => (AndEq, 2),
-            (b'|', b'=', _) => (OrEq, 2),
-            (b'#', b'"' | b'#', _) if self.edition >= Edition::Edition2024 => {
-                self.pos += 2;
-                return self.error("this token is reserved in the 2024 edition", start);
+            _ if self.starts_ident(start) => return self.ident(),
+            _ => {
+                self.pos += self.char_at(start).map_or(1, char::len_utf8);
+                return self.error("unknown start of token", start);
             }
-            (b, ..) => (
-                match b {
-                    b'.' => Dot,
-                    b'<' => Lt,
-                    b'>' => Gt,
-                    b'=' => Eq,
-                    b'!' => Bang,
-                    b'&' => And,
-                    b'|' => Or,
-                    b'-' => Minus,
-                    b':' => Colon,
-                    b'+' => Plus,
-                    b'*' => Star,
-                    b'/' => Slash,
-                    b'%' => Percent,
-                    b'^' => Caret,
-                    b'~' => Tilde,
-                    b'@' => At,
-                    b',' => Comma,
-                    b';' => Semi,
-                    b'#' => Pound,
-                    b'$' => Dollar,
-                    b'?' => Question,
-                    b'(' => OpenParen,
-                    b')' => CloseParen,
-                    b'{' => OpenBrace,
-                    b'}' => CloseBrace,
-                    b'[' => OpenBracket,
-                    b']' => CloseBracket,
-                    _ if self.starts_ident(start) => return self.ident(),
-                    _ => {
-                        self.pos += self.char_at(start).map_or(1, char::len_utf8);
-                        return self.error("unknown start of token", start);
-                    }
-                },
-                1,
-            ),
         };
         self.pos += len;
         Ok(kind)
     }
 
+    /// An identifier, or a literal that starts with a letter.
+    fn ident_or_prefixed(&mut self) -> PResult<TokenKind> {
+        let start = self.pos;
+        let next = self.byte(1);
+        if !matches!(next, b'\'' | b'"' | b'#' | b'r') {
+            return self.ident();
+        }
+        let has_c_strings = self.edition >= Edition::Edition2021;
+        let is_raw = matches!(self.byte(2), b'"' | b'#');
+        match (self.bytes[start], next) {
+            (b'b', b'\'') => {
+                self.pos += 2;
+                self.char_literal(LitKind::Byte, start)
+            }
+            (b'b', b'"') => {
+                self.pos += 2;
+                self.string(LitKind::ByteStr, start)
+            }
+            (b'b', b'r') if is_raw => {
+                self.pos += 2;
+                self.raw_string(LitKind::ByteStrRaw, start)
+            }
+            (b'c', b'"') if has_c_strings => {
+                self.pos += 2;
+                self.string(LitKind::CStr, start)
+            }
+            (b'c', b'r') if is_raw && has_c_strings => {
+                self.pos += 2;
+                self.raw_string(LitKind::CStrRaw, start)
+            }
+            (b'r', b'"') => {
+                self.pos += 1;
+                self.raw_string(LitKind::StrRaw, start)
+            }
+            (b'r', b'#') => {
+                if self.starts_ident(start + 2) {
+                    self.pos += 2;
+                    let name = self.eat_ident();
+                    return Ok(TokenKind::Ident(name, true));
+                }
+                self.pos += 1;
+                self.raw_string(LitKind::StrRaw, start)
+            }
+            _ => self.ident(),
+        }
+    }
+
     fn skip_id_continue(&mut self) {
-        while let Some(b) = self.bytes.get(self.pos) {
-            match b {
-                b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_' => self.pos += 1,
-                0x80.. => match self.char_at(self.pos) {
+        loop {
+            let rest = &self.bytes[self.pos..];
+            let ascii = rest.iter().position(|b| !IS_IN_NAME[*b as usize]);
+            self.pos += ascii.unwrap_or(rest.len());
+            match self.bytes.get(self.pos) {
+                Some(0x80..) => match self.char_at(self.pos) {
                     Some(c) if is_id_continue(c) => self.pos += c.len_utf8(),
                     _ => break,
                 },
@@ -424,14 +474,17 @@ impl Lexer<'_> {
     /// After the opening quote.
     fn string(&mut self, kind: LitKind, start: usize) -> PResult<TokenKind> {
         loop {
-            match self.bytes.get(self.pos) {
-                Some(b'"') => break,
-                Some(b'\\') => self.pos += 2,
-                Some(_) => self.pos += 1,
-                None => return self.error("unterminated double quote string", start),
+            let rest = self.bytes.get(self.pos..).unwrap_or_default();
+            let Some(found) = memchr2(b'"', b'\\', rest) else {
+                self.pos += rest.len();
+                return self.error("unterminated double quote string", start);
+            };
+            self.pos += found + 1;
+            if rest[found] == b'"' {
+                break;
             }
+            self.pos += 1;
         }
-        self.pos += 1;
         Ok(self.literal(kind))
     }
 
@@ -450,7 +503,7 @@ impl Lexer<'_> {
         };
         self.pos += 1;
         loop {
-            let Some(quote) = self.bytes[self.pos..].iter().position(|b| *b == b'"') else {
+            let Some(quote) = memchr(b'"', &self.bytes[self.pos..]) else {
                 return self.error("unterminated raw string", start);
             };
             self.pos += quote + 1;
