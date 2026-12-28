@@ -15,6 +15,7 @@ use crate::comment::{
 use crate::config::FloatLiteralTrailingZero;
 use crate::config::*;
 use crate::config::{Config, ControlBraceStyle, HexLiteralCase, IndentStyle, StyleEdition};
+use crate::flat::{or_lay_out, unchanged_expr};
 use crate::formatting::count_step;
 use crate::lists::{
     ListFormatting, Separator, definitive_tactic, itemize_list, shape_for_tactic,
@@ -91,6 +92,17 @@ pub(crate) fn format_expr(
     shape: Shape,
 ) -> RewriteResult {
     count_step(expr.span);
+    or_lay_out(unchanged_expr(expr, context, shape), || {
+        lay_out_expr(expr, expr_type, context, shape)
+    })
+}
+
+fn lay_out_expr(
+    expr: &ast::Expr,
+    expr_type: ExprType,
+    context: &RewriteContext<'_>,
+    shape: Shape,
+) -> RewriteResult {
     if contains_skip(&expr.attrs) {
         return Ok(context.snippet(expr.span()).to_owned());
     }

@@ -5,6 +5,7 @@ use crate::comment::{FindUncommented, combine_strs_with_missing_comments};
 use crate::config::StyleEdition;
 use crate::config::*;
 use crate::expr::{can_be_overflowed_expr, rewrite_unary_prefix, wrap_struct_field};
+use crate::flat::{or_lay_out, unchanged_pattern};
 use crate::lists::{
     ListFormatting, ListItem, Separator, definitive_tactic, itemize_list, shape_for_tactic,
     struct_lit_formatting, struct_lit_shape, struct_lit_tactic, write_list,
@@ -82,6 +83,14 @@ impl Rewrite for Pat {
     }
 
     fn rewrite_result(&self, context: &RewriteContext<'_>, shape: Shape) -> RewriteResult {
+        or_lay_out(unchanged_pattern(self, context, shape), || {
+            self.lay_out(context, shape)
+        })
+    }
+}
+
+impl Pat {
+    fn lay_out(&self, context: &RewriteContext<'_>, shape: Shape) -> RewriteResult {
         match self.kind {
             PatKind::Missing => unreachable!(),
             PatKind::Or(ref pats) => {

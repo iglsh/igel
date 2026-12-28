@@ -10,6 +10,7 @@ use crate::config::{IndentStyle, StyleEdition, TypeDensity};
 use crate::expr::{
     ExprType, RhsAssignKind, format_expr, rewrite_assign_rhs, rewrite_tuple, rewrite_unary_prefix,
 };
+use crate::flat::{or_lay_out, unchanged_type};
 use crate::lists::{
     ListFormatting, ListItem, Separator, definitive_tactic, itemize_list, write_list,
 };
@@ -798,6 +799,14 @@ impl Rewrite for ast::Ty {
     }
 
     fn rewrite_result(&self, context: &RewriteContext<'_>, shape: Shape) -> RewriteResult {
+        or_lay_out(unchanged_type(self, context, shape), || {
+            self.lay_out(context, shape)
+        })
+    }
+}
+
+impl ast::Ty {
+    fn lay_out(&self, context: &RewriteContext<'_>, shape: Shape) -> RewriteResult {
         match self.kind {
             ast::TyKind::TraitObject(ref bounds, tobj_syntax) => {
                 // we have to consider 'dyn' keyword is used or not!!!

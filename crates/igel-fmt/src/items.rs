@@ -19,6 +19,7 @@ use crate::expr::{
     rewrite_assign_rhs_with, rewrite_assign_rhs_with_comments, rewrite_else_kw_with_comments,
     rewrite_let_else_block,
 };
+use crate::flat::{or_lay_out, unchanged_let};
 use crate::lists::{ListFormatting, Separator, definitive_tactic, itemize_list, write_list};
 use crate::macros::{MacroPosition, rewrite_macro};
 use crate::overflow;
@@ -51,6 +52,14 @@ impl Rewrite for ast::Local {
     }
 
     fn rewrite_result(&self, context: &RewriteContext<'_>, shape: Shape) -> RewriteResult {
+        or_lay_out(unchanged_let(self, context, shape), || {
+            self.lay_out(context, shape)
+        })
+    }
+}
+
+impl ast::Local {
+    fn lay_out(&self, context: &RewriteContext<'_>, shape: Shape) -> RewriteResult {
         if contains_skip(&self.attrs) {
             return Err(RewriteError::SkipFormatting);
         }

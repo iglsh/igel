@@ -21,6 +21,7 @@ pub mod config;
 pub mod diff;
 mod expr;
 mod files;
+mod flat;
 mod formatting;
 mod header;
 mod imports;
