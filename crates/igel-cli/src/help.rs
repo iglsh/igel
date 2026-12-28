@@ -19,7 +19,7 @@ const EVERYDAY: &[(&str, &[&str])] = &[
     ),
     (
         "Project",
-        &["new", "fmt", "clippy", "doc", "coverage", "clean"],
+        &["new", "fmt", "lint", "clippy", "doc", "coverage", "clean"],
     ),
     ("Registry", &["search", "info", "install", "publish"]),
     ("Igel", &["doctor", "cas", "config"]),
@@ -32,7 +32,7 @@ const ALL: &[(&str, &[&str])] = &[
             "build", "check", "run", "test", "bench", "cross", "watch", "clean", "explain",
         ],
     ),
-    ("Code", &["fmt", "clippy", "fix", "doc", "coverage"]),
+    ("Code", &["fmt", "lint", "clippy", "fix", "doc", "coverage"]),
     (
         "Dependencies",
         &[
@@ -89,6 +89,7 @@ fn short(name: &str) -> Option<&'static str> {
         "clean" => "Remove build output",
         "explain" => "Show what a build would compile, and why",
         "fmt" => "Format the code with rustfmt",
+        "lint" => "Lint the code with Igel's own linter",
         "clippy" => "Lint the code with clippy",
         "fix" => "Apply the compiler's suggested fixes",
         "doc" => "Build the documentation",

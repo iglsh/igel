@@ -265,6 +265,10 @@ pub(crate) fn compatible(graph: &igel_graph::BuildGraph, topo: &[NodeId]) -> boo
     let mut targets = HashSet::new();
     for &id in topo {
         let unit = &graph.node(id).unit;
+        // Findings belong to the crate they are in, and are kept with it.
+        if (unit.ext.rustflags.iter()).any(|flag| flag.starts_with("--urc-lint")) {
+            return false;
+        }
         if eligible(unit) {
             let source = unit
                 .source_root

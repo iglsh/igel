@@ -1,4 +1,4 @@
-//! `igl fix` / `igl clippy --fix`: applies `MachineApplicable` suggestions like rustfix (whole or not
+//! `igl fix`, `igl lint --fix`, `igl clippy --fix`: applies `MachineApplicable` suggestions like rustfix (whole or not
 //! at all, overlaps skipped, re-checked until nothing applies).
 
 use anyhow::{Context, Result, bail};
@@ -83,15 +83,91 @@ fn suggestions(
     out
 }
 
-pub fn apply(diagnostics: &[String], roots: &[PathBuf], base: &std::path::Path) -> Result<usize> {
-    let mut applied = 0;
-    for (file, mut solutions) in suggestions(diagnostics, roots, base) {
-        let text = std::fs::read_to_string(&file)
+/// The suggestions applied so far, and those that can't be.
+#[derive(Default)]
+pub struct Fixes {
+    applied: usize,
+    /// What the last round changed, until it's known to compile.
+    unproven: Vec<Changed>,
+    /// How many suggestions to take at once for files where all of them together didn't compile.
+    limits: BTreeMap<PathBuf, usize>,
+    rejected: BTreeSet<(PathBuf, Change)>,
+}
+
+/// A suggestion: the texts it replaces and by what.
+type Change = Vec<(String, String)>;
+
+struct Changed {
+    file: PathBuf,
+    before: String,
+    changes: Vec<Change>,
+}
+
+impl Fixes {
+    pub fn applied(&self) -> usize {
+        self.applied
+    }
+
+    /// Goes by what the compiler says now: takes back what broke the code, or else applies what it
+    /// suggests, if it `may_apply` more. Returns whether the compiler has to look at it again.
+    pub fn round(
+        &mut self,
+        diagnostics: &[String],
+        roots: &[PathBuf],
+        base: &Path,
+        may_apply: bool,
+    ) -> Result<bool> {
+        let unproven = std::mem::take(&mut self.unproven);
+        if !unproven.is_empty()
+            && let Some(broken) = broken_files(diagnostics, base)
+        {
+            let is_known = unproven.iter().any(|changed| broken.contains(&changed.file));
+            for changed in unproven {
+                if !is_known || broken.contains(&changed.file) {
+                    self.take_back(changed)?;
+                } else {
+                    self.unproven.push(changed);
+                }
+            }
+            return Ok(true);
+        }
+        if !may_apply {
+            return Ok(false);
+        }
+        for (file, solutions) in suggestions(diagnostics, roots, base) {
+            self.apply(file, solutions)?;
+        }
+        Ok(!self.unproven.is_empty())
+    }
+
+    fn take_back(&mut self, changed: Changed) -> Result<()> {
+        write_atomic(&changed.file, &changed.before)?;
+        self.applied -= changed.changes.len();
+        if let [change] = changed.changes.as_slice() {
+            self.limits.remove(&changed.file);
+            crate::ui::warn(format!(
+                "a suggestion for {} doesn't compile, leaving it out",
+                display(&changed.file)
+            ));
+            self.rejected.insert((changed.file, change.clone()));
+        } else {
+            self.limits.insert(changed.file, changed.changes.len() / 2);
+        }
+        Ok(())
+    }
+
+    fn apply(&mut self, file: PathBuf, mut solutions: Vec<Vec<Edit>>) -> Result<()> {
+        let before = std::fs::read_to_string(&file)
             .with_context(|| format!("cannot read {}", file.display()))?;
+        let limit = self.limits.get(&file).copied().unwrap_or(usize::MAX);
         solutions.sort_by_key(|s| s.first().map(|e| e.start).unwrap_or(0));
         let mut taken: Vec<(usize, usize)> = Vec::new();
         let mut edits: Vec<Edit> = Vec::new();
+        let mut changes = Vec::new();
         for solution in solutions {
+            if changes.len() == limit {
+                break;
+            }
             let overlaps = solution.iter().any(|e| {
                 taken
                     .iter()
@@ -100,32 +176,67 @@ pub fn apply(diagnostics: &[String], roots: &[PathBuf], base: &std::path::Path) 
             if overlaps
                 || solution
                     .iter()
-                    .any(|e| e.end > text.len() || e.start > e.end)
+                    .any(|e| e.end > before.len() || e.start > e.end)
             {
                 continue;
             }
-            taken.extend(solution.iter().map(|e| (e.start, e.end)));
-            edits.extend(solution);
-            applied += 1;
-        }
-        if edits.is_empty() {
-            continue;
-        }
-        edits.sort();
-        let mut result = text.clone();
-        for e in edits.iter().rev() {
-            if !result.is_char_boundary(e.start) || !result.is_char_boundary(e.end) {
+            let replaced = |e: &Edit| Some((before.get(e.start..e.end)?.to_owned(), e.text.clone()));
+            let Some(change) = solution.iter().map(replaced).collect::<Option<Change>>() else {
                 bail!(
                     "a suggestion for {} does not fall on characters",
                     file.display()
                 );
+            };
+            if self.rejected.contains(&(file.clone(), change.clone())) {
+                continue;
             }
+            taken.extend(solution.iter().map(|e| (e.start, e.end)));
+            edits.extend(solution);
+            changes.push(change);
+        }
+        if edits.is_empty() {
+            return Ok(());
+        }
+        edits.sort();
+        let mut result = before.clone();
+        for e in edits.iter().rev() {
             result.replace_range(e.start..e.end, &e.text);
         }
         write_atomic(&file, &result)?;
         crate::ui::action("fixed", display(&file));
+        self.applied += changes.len();
+        self.unproven.push(Changed {
+            file,
+            before,
+            changes,
+        });
+        Ok(())
     }
-    Ok(applied)
+}
+
+/// The files with errors, if the code doesn't compile. Lints that are denied don't count.
+fn broken_files(diagnostics: &[String], base: &Path) -> Option<BTreeSet<PathBuf>> {
+    let mut files = BTreeSet::new();
+    let mut is_broken = false;
+    for text in diagnostics {
+        let Ok(diag) = serde_json::from_str::<Value>(text) else {
+            continue;
+        };
+        let is_lint = diag["code"]["code"].as_str().is_some_and(|code| {
+            !(code.starts_with('E') && code[1..].chars().all(|c| c.is_ascii_digit()))
+        });
+        let spans = diag["spans"].as_array().map_or(&[][..], Vec::as_slice);
+        if diag["level"] != "error" || is_lint || spans.is_empty() {
+            continue;
+        }
+        is_broken = true;
+        files.extend(
+            (spans.iter())
+                .filter(|span| span["is_primary"] != false)
+                .filter_map(|span| Some(base.join(span["file_name"].as_str()?))),
+        );
+    }
+    is_broken.then_some(files)
 }
 
 fn write_atomic(path: &Path, content: &str) -> Result<()> {
@@ -186,6 +297,12 @@ pub fn check_vcs(
 mod tests {
     use super::*;
 
+    fn apply(diagnostics: &[String], roots: &[PathBuf], base: &Path) -> Result<usize> {
+        let mut fixes = Fixes::default();
+        fixes.round(diagnostics, roots, base, true)?;
+        Ok(fixes.applied())
+    }
+
     fn diag(file: &str, spans: &[(usize, usize, &str)], applicability: &str) -> String {
         let spans: Vec<Value> = spans
             .iter()
@@ -245,6 +362,39 @@ mod tests {
         .unwrap();
         assert_eq!(n, 0);
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "use a;\n");
+    }
+
+    #[test]
+    fn takes_back_what_does_not_compile() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("lib.rs");
+        std::fs::write(&file, "one two three").unwrap();
+        let f = file.to_str().unwrap();
+        let roots = [dir.path().to_path_buf()];
+        let mut fixes = Fixes::default();
+        // The compiler accepts anything but `2`.
+        for round in 0.. {
+            assert!(round < 10);
+            let text = std::fs::read_to_string(&file).unwrap();
+            let mut diags: Vec<String> = [("one", "1"), ("two", "2"), ("three", "3")]
+                .iter()
+                .filter_map(|(old, new)| {
+                    let at = text.find(old)?;
+                    Some(diag(f, &[(at, at + old.len(), new)], "MachineApplicable"))
+                })
+                .collect();
+            if text.contains('2') {
+                let span = serde_json::json!({ "file_name": f, "is_primary": true });
+                let code = serde_json::json!({ "code": "E0308" });
+                let error = serde_json::json!({ "level": "error", "code": code, "spans": [span] });
+                diags.push(error.to_string());
+            }
+            if !fixes.round(&diags, &roots, dir.path(), true).unwrap() {
+                break;
+            }
+        }
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "1 two 3");
+        assert_eq!(fixes.applied(), 2);
     }
 
     #[test]
