@@ -100,7 +100,7 @@ fn frontend_threads(
 ) -> Option<usize> {
     use igel_common::settings::FrontendThreads;
     let n = match setting {
-        FrontendThreads::Off => return None,
+        FrontendThreads::Unset | FrontendThreads::Off => return None,
         FrontendThreads::Fixed(n) => n,
         FrontendThreads::Auto => (cpus.saturating_sub(busy + waiting) + 1).min(8),
     };
@@ -382,7 +382,12 @@ impl BuildExecutor {
     /// machine-sized Rayon pool and oversubscribe the build.
     fn frontend_threads_for(&self, busy: usize, waiting: usize) -> Option<usize> {
         let tc = toolchain::global();
-        let n = frontend_threads(self.frontend_threads, self.cpus, busy, waiting);
+        use igel_common::settings::FrontendThreads;
+        let setting = match self.frontend_threads {
+            FrontendThreads::Unset if tc.urc => FrontendThreads::Auto,
+            setting => setting,
+        };
+        let n = frontend_threads(setting, self.cpus, busy, waiting);
         if tc.urc || tc.runified.as_ref().is_some_and(|d| d.supports("threads")) {
             return Some(n.unwrap_or(1));
         }

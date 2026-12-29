@@ -36,7 +36,9 @@ impl ValueKind {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FrontendThreads {
+    /// `Auto` for URC, `Off` for other compilers.
     #[default]
+    Unset,
     Off,
     Auto,
     Fixed(usize),
@@ -134,9 +136,9 @@ pub const KEYS: &[KeyDef] = &[
     KeyDef {
         name: "build.frontend-threads",
         kind: ValueKind::Threads,
-        default: "off",
+        default: "off (urc: auto)",
         description: "Threads for rustc's parallel front end (`-Z threads`), which only nightly \
-                      compilers and rustc-runified (`build.compiler`) accept; ignored \
+                      compilers, rustc-runified (`build.compiler`) and urc accept; ignored \
                       otherwise. With rustc-runified the output is the same whatever the \
                       thread count. `auto`: a crate that starts while \
                       cores are idle — typically the last, largest crates of a build, which \
@@ -665,7 +667,7 @@ impl Settings {
                 .ok()
                 .filter(|n| *n > 1)
                 .map_or(FrontendThreads::Off, FrontendThreads::Fixed),
-            _ => FrontendThreads::Off,
+            _ => FrontendThreads::Unset,
         }
     }
 
