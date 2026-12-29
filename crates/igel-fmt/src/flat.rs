@@ -4,6 +4,8 @@
 //! This has to know how everything it accepts is laid out, so it accepts only what is simple. The
 //! debug build lays out all of it nevertheless and compares.
 
+pub(crate) mod lines;
+
 use crate::config::{
     Config, FloatLiteralTrailingZero, HexLiteralCase, IndentStyle, SeparatorPlace,
     SeparatorTactic, StyleEdition, TypeDensity,
@@ -530,7 +532,13 @@ impl Line<'_, '_> {
         // 2 = "| "
         let params_end = BytePos(body.span.lo().0.checked_sub(2)?);
         self.is(params_end, body.span.lo(), "| ")?;
-        let params = self.list(&closure.fn_decl.inputs, params_start, params_end, |param| {
+        let params = self.params(&closure.fn_decl.inputs, params_start, params_end)?;
+        // 4 = " {" and more that is reserved after the parameters
+        Some(params.and(self.expr(body)?).with_extra(4))
+    }
+
+    fn params(&self, params: &[ast::Param], lo: BytePos, hi: BytePos) -> Option<Need> {
+        self.list(params, lo, hi, |param| {
             if !param.attrs.is_empty() {
                 return None;
             }
@@ -541,9 +549,7 @@ impl Line<'_, '_> {
             }
             self.is(pat.hi(), ty.lo(), ": ")?;
             Some((pat.to(ty), need.and(self.ty(&param.ty)?)))
-        })?;
-        // 4 = " {" and more that is reserved after the parameters
-        Some(params.and(self.expr(body)?).with_extra(4))
+        })
     }
 
     fn path(&self, path: &Path, is_expr: bool) -> Option<Need> {
@@ -602,6 +608,14 @@ impl Line<'_, '_> {
                 };
                 let is_mut = *mutability == Mutability::Mut;
                 self.is(start, inner.span.lo(), if is_mut { "mut " } else { "" })?;
+                self.ty(inner)
+            }
+            TyKind::Ptr(inner, mutability) => {
+                let prefix = match mutability {
+                    Mutability::Mut => "*mut ",
+                    Mutability::Not => "*const ",
+                };
+                self.is(lo, inner.span.lo(), prefix)?;
                 self.ty(inner)
             }
             TyKind::Slice(inner) => {
@@ -782,6 +796,11 @@ mod check {
     pub(super) fn is_running() -> bool {
         false
     }
+}
+
+#[cfg(debug_assertions)]
+pub(crate) fn check_unchanged(text: &str, lay_out: impl FnOnce() -> RewriteResult) {
+    check::is_same(text, lay_out);
 }
 
 /// `text` if there is any, or the result of `lay_out`.

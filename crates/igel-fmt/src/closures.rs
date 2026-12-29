@@ -432,6 +432,11 @@ pub(crate) fn rewrite_last_closure(
     Err(RewriteError::Unknown)
 }
 
+pub(crate) fn args_have_closure(args: &[Box<ast::Expr>]) -> bool {
+    args.iter()
+        .any(|arg| matches!(arg.kind, ast::ExprKind::Closure(..)))
+}
+
 /// Returns `true` if the given vector of arguments has more than one `ast::ExprKind::Closure`.
 pub(crate) fn args_have_many_closure(args: &[OverflowableItem<'_>]) -> bool {
     args.iter()

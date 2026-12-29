@@ -621,7 +621,7 @@ fn nop_block_collapse(block_str: RewriteResult, budget: usize) -> RewriteResult 
     })
 }
 
-fn can_flatten_block_around_this(body: &ast::Expr) -> bool {
+pub(crate) fn can_flatten_block_around_this(body: &ast::Expr) -> bool {
     match body.kind {
         // We do not allow `if` to stay on the same line, since we could easily mistake
         // `pat => if cond { ... }` and `pat if cond => { ... }`.

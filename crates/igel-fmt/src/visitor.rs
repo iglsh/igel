@@ -1,5 +1,8 @@
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+
+use memchr::memchr;
 
 use crate::syntax::ast;
 use crate::syntax::span::{BytePos, Span};
@@ -11,6 +14,7 @@ use crate::comment::{
     CodeCharKind, CommentCodeSlices, contains_comment, recover_comment_removed, rewrite_comment,
 };
 use crate::config::{BraceStyle, Config, StyleEdition};
+use crate::flat::lines::{indented, missing_indent};
 use crate::formatting::{FormatReport, Warning};
 use crate::items::{
     FnBraceStyle, FnSig, StaticParts, StructParts, format_impl, format_trait, format_trait_alias,
@@ -153,8 +157,27 @@ impl<'b, 'a: 'b> FmtVisitor<'a> {
             Some(Layout::Text(text)) => return self.push_known(span, &text),
             None => {}
         }
-        let effects = self.report.effects();
         let shape = self.shape();
+        if let Some(key) = key
+            && memchr(b'\n', snippet.as_bytes()).is_some()
+            && let Some(missing) = self.missing_indent(stmt, span)
+        {
+            let text = match missing {
+                0 => Cow::Borrowed(snippet),
+                _ => Cow::Owned(indented(snippet, missing)),
+            };
+            #[cfg(debug_assertions)]
+            crate::flat::check_unchanged(&text, || {
+                self.with_context(|ctx| stmt.rewrite_result(ctx, shape))
+            });
+            let layout = match &text {
+                Cow::Borrowed(_) => Layout::Same,
+                Cow::Owned(text) => Layout::Text(text.as_str().into()),
+            };
+            self.report.layouts().insert(key, layout);
+            return self.push_known(span, &text);
+        }
+        let effects = self.report.effects();
         let rewrite = self.with_context(|ctx| stmt.rewrite(ctx, shape));
         if let Some(key) = key
             && self.report.effects() == effects
@@ -168,6 +191,18 @@ impl<'b, 'a: 'b> FmtVisitor<'a> {
             }
         }
         self.push_rewrite(span, rewrite);
+    }
+
+    fn missing_indent(&self, stmt: &Stmt<'_>, span: Span) -> Option<usize> {
+        let mut complicated = self.report.complicated();
+        let context = self.get_context();
+        missing_indent(
+            stmt.as_ast_node(),
+            span,
+            &context,
+            self.block_indent,
+            &mut complicated,
+        )
     }
 
     /// `None` where more than the text and its indentation decide.

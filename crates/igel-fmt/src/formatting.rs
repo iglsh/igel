@@ -1,7 +1,7 @@
 //! Formatting of one file, or of a piece of code inside a macro or comment.
 
 use std::borrow::Cow;
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, RefCell, RefMut};
 use std::cmp::min;
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -12,6 +12,7 @@ use memchr::memchr;
 
 use crate::comment::LineClasses;
 use crate::config::{Config, NewlineStyle};
+use crate::flat::lines::Complicated;
 use crate::keep::keep_item_at;
 use crate::layouts::Layouts;
 use crate::macro_args::ParsedMacroArgs;
@@ -39,6 +40,7 @@ struct Findings {
     layouts: Rc<Layouts>,
     /// Of the macro calls by where their arguments start.
     macro_args: RefCell<HashMap<BytePos, Option<Rc<ParsedMacroArgs>>>>,
+    complicated: RefCell<Complicated>,
     /// Grows with everything that happens apart from the output.
     effects: Cell<usize>,
     lost_comment: Cell<bool>,
@@ -90,6 +92,10 @@ impl FormatReport {
         let args = parse_args_of(context, mac).map(Rc::new);
         self.0.macro_args.borrow_mut().insert(start, args.clone());
         args
+    }
+
+    pub(crate) fn complicated(&self) -> RefMut<'_, Complicated> {
+        self.0.complicated.borrow_mut()
     }
 
     pub(crate) fn effects(&self) -> usize {
