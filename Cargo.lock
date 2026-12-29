@@ -793,6 +793,7 @@ dependencies = [
 name = "hyprlift"
 version = "0.1.1"
 dependencies = [
+ "urc-hir",
  "urc-mir",
  "urc-span",
  "urc-ty",
