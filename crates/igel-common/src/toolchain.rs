@@ -1262,6 +1262,8 @@ mod tests {
         std::fs::write(&interface, "URC_META\ncfg=other\n").unwrap();
         let other = library_sources_digest(dir.path(), &cache);
         assert_ne!(before, other);
+        // Elsewhere nothing tells for sure that a file is still the same.
+        #[cfg(unix)]
         assert!(std::fs::read_to_string(&cache).unwrap().contains(&other));
         assert_eq!(other, library_sources_digest(dir.path(), &cache));
     }
