@@ -30,7 +30,7 @@ impl Parser {
     pub(super) fn parse_qpath(&mut self, style: PathStyle) -> PResult<(Box<QSelf>, Path)> {
         let lo = self.prev_token.span;
         let ty = self.parse_ty()?;
-        let mut segments = Vec::new();
+        let mut segments = Segments::new();
         let path_span = if self.eat_keyword(kw::As) {
             let path = self.parse_path(PathStyle::Type)?;
             segments = path.segments;
@@ -55,7 +55,7 @@ impl Parser {
 
     pub fn parse_path(&mut self, style: PathStyle) -> PResult<Path> {
         let lo = self.token.span;
-        let mut segments = Vec::with_capacity(1);
+        let mut segments = Segments::new();
         if self.eat_path_sep() {
             segments.push(PathSegment::path_root(lo.shrink_to_lo()));
         }
@@ -66,7 +66,7 @@ impl Parser {
 
     fn parse_path_segments(
         &mut self,
-        segments: &mut Vec<PathSegment>,
+        segments: &mut Segments,
         style: PathStyle,
     ) -> PResult<()> {
         loop {
@@ -154,13 +154,12 @@ impl Parser {
         let GenericArg::Type(ty) = arg else {
             return self.unexpected("`,` or `>`");
         };
-        let TyKind::Path(None, mut path) = ty.kind else {
+        let TyKind::Path(None, path) = ty.kind else {
             return self.unexpected("`,` or `>`");
         };
-        if path.segments.len() != 1 {
+        let Segments::One(PathSegment { ident, args }) = path.segments else {
             return self.unexpected("`,` or `>`");
-        }
-        let PathSegment { ident, args } = path.segments.remove(0);
+        };
         let kind = if self.eat(TokenKind::Colon) {
             AssocItemConstraintKind::Bound {
                 bounds: self.parse_generic_bounds()?,

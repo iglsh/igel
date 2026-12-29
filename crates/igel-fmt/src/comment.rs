@@ -12,7 +12,7 @@ use crate::config::Config;
 use crate::rewrite::{RewriteContext, RewriteErrorExt, RewriteResult};
 use crate::shape::{Indent, Shape};
 use crate::string::{StringFormat, rewrite_string};
-use crate::utils::{
+use crate::utils::{HasNewline, 
     count_newlines, first_line_width, last_line_width, trim_left_preserve_layout,
     trimmed_last_line_width, unicode_str_width,
 };
@@ -170,7 +170,7 @@ pub(crate) fn combine_strs_with_missing_comments(
     let mut result =
         String::with_capacity(prev_str.len() + next_str.len() + shape.indent.width() + 2);
     result.push_str(prev_str);
-    let mut allow_one_line = !prev_str.contains('\n') && !next_str.contains('\n');
+    let mut allow_one_line = !prev_str.has_newline() && !next_str.has_newline();
     let first_sep =
         if prev_str.is_empty() || next_str.is_empty() || trimmed_last_line_width(prev_str) == 0 {
             ""
@@ -202,9 +202,9 @@ pub(crate) fn combine_strs_with_missing_comments(
     // layout whenever possible.
     let original_snippet = context.snippet(span);
     let prefer_same_line = if let Some(pos) = original_snippet.find('/') {
-        !original_snippet[..pos].contains('\n')
+        !original_snippet[..pos].has_newline()
     } else {
-        !original_snippet.contains('\n')
+        !original_snippet.has_newline()
     };
 
     one_line_width -= first_sep.len();
@@ -229,7 +229,7 @@ pub(crate) fn combine_strs_with_missing_comments(
         indent.to_string_with_newline(config)
     } else {
         one_line_width += missing_comment.len() + first_sep.len() + 1;
-        allow_one_line &= !missing_comment.starts_with("//") && !missing_comment.contains('\n');
+        allow_one_line &= !missing_comment.starts_with("//") && !missing_comment.has_newline();
         if prefer_same_line && allow_one_line && one_line_width <= shape.width {
             Cow::from(" ")
         } else {
@@ -876,7 +876,7 @@ impl<'a> CommentRewrite<'a> {
         if should_wrap_comment {
             match rewrite_string(line, &self.fmt, self.max_width) {
                 Some(ref s) => {
-                    self.is_prev_line_multi_line = s.contains('\n');
+                    self.is_prev_line_multi_line = s.has_newline();
                     self.result.push_str(s);
                 }
                 None if self.is_prev_line_multi_line => {
@@ -887,7 +887,7 @@ impl<'a> CommentRewrite<'a> {
                     self.fmt.shape = Shape::legacy(self.max_width, self.fmt_indent);
                     match rewrite_string(line, &self.fmt, self.max_width) {
                         Some(ref s) => {
-                            self.is_prev_line_multi_line = s.contains('\n');
+                            self.is_prev_line_multi_line = s.has_newline();
                             self.result.push_str(s);
                         }
                         None => {
@@ -1086,7 +1086,7 @@ pub(crate) fn recover_missing_comment_in_span(
         // 1 = ` `
         let total_width = missing_comment.len() + used_width + 1;
         let force_new_line_before_comment =
-            missing_snippet[..pos].contains('\n') || total_width > context.config.max_width();
+            missing_snippet[..pos].has_newline() || total_width > context.config.max_width();
         let sep = if force_new_line_before_comment {
             shape.indent.to_string_with_newline(context.config)
         } else {

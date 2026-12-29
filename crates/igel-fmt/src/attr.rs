@@ -15,7 +15,7 @@ use crate::rewrite::{Rewrite, RewriteContext, RewriteError, RewriteErrorExt, Rew
 use crate::shape::Shape;
 use crate::source_map::SpanUtils;
 use crate::types::{PathContext, rewrite_path};
-use crate::utils::{count_newlines, mk_sp};
+use crate::utils::{HasNewline, count_newlines, mk_sp};
 
 mod doc_comment;
 
@@ -158,7 +158,7 @@ fn format_derive(
     // indent style and either the items are on multiple lines or we've exceeded
     // our budget to fit on a single line.
     let nested = context.config.indent_style() == IndentStyle::Block
-        && (item_str.contains('\n') || item_str.len() > one_line_budget);
+        && (item_str.has_newline() || item_str.len() > one_line_budget);
 
     // Format the final result.
     let mut result = String::with_capacity(128);

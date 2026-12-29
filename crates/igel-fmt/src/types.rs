@@ -21,7 +21,7 @@ use crate::rewrite::{Rewrite, RewriteContext, RewriteError, RewriteErrorExt, Rew
 use crate::shape::Shape;
 use crate::source_map::SpanUtils;
 use crate::spanned::Spanned;
-use crate::utils::{
+use crate::utils::{HasNewline, 
     colon_spaces, extra_offset, first_line_width, format_extern, format_mutability,
     last_line_extendable, last_line_width, mk_sp, rewrite_ident,
 };
@@ -440,7 +440,7 @@ fn type_bound_colon(context: &RewriteContext<'_>) -> &'static str {
 // If the return type is multi-lined, then force to use multiple lines for
 // arguments as well.
 fn get_tactics(item_vec: &[ListItem], output: &str, shape: Shape) -> DefinitiveListTactic {
-    if output.contains('\n') {
+    if output.has_newline() {
         DefinitiveListTactic::Vertical
     } else {
         definitive_tactic(
@@ -939,7 +939,7 @@ impl ast::Ty {
                 // 2 = ()
                 if let Some(sh) = shape.sub_width_opt(2)
                     && let Ok(ref s) = ty.rewrite_result(context, sh)
-                    && !s.contains('\n')
+                    && !s.has_newline()
                 {
                     return Ok(format!("({s})"));
                 }
@@ -1261,10 +1261,10 @@ fn join_bounds_inner(
         style_edition if style_edition <= StyleEdition::Edition2021 => {
             !force_newline
                 && items.len() > 1
-                && (result.0.contains('\n') || result.0.len() > shape.width)
+                && (result.0.has_newline() || result.0.len() > shape.width)
         }
         _ if force_newline => false,
-        _ if (!result.0.contains('\n') && result.0.len() <= shape.width) => false,
+        _ if (!result.0.has_newline() && result.0.len() <= shape.width) => false,
         _ if items.len() > 1 => true,
         _ => is_item_with_multi_items_array(&items[0]),
     };

@@ -12,6 +12,7 @@ mod path;
 mod stmt;
 mod ty;
 
+use std::mem::discriminant;
 use std::rc::Rc;
 
 pub use self::path::PathStyle;
@@ -83,6 +84,7 @@ impl Parser {
         parser
     }
 
+    #[inline]
     fn nth(&self, ahead: usize) -> Token {
         let i = self.pos + ahead;
         if i < self.end {
@@ -131,10 +133,13 @@ impl Parser {
         self.error(format!("expected {expected}, found {found}"))
     }
 
+    /// `kind` is one that is always written the same way.
+    #[inline]
     pub fn check(&self, kind: TokenKind) -> bool {
-        self.token.kind == kind
+        discriminant(&self.token.kind) == discriminant(&kind)
     }
 
+    #[inline]
     pub fn eat(&mut self, kind: TokenKind) -> bool {
         let is_present = self.check(kind);
         if is_present {

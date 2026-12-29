@@ -397,13 +397,20 @@ impl Lines<'_, '_> {
 
     /// Too long to be put on one line, as short blocks can be.
     fn is_not_joined(&self, expr: &Expr) -> Option<()> {
-        let text = self.line.context.snippet(expr.span);
-        let len: usize = text.lines().map(|line| line.trim_start().len() + 1).sum();
         let limit = match &expr.kind {
             ExprKind::If(..) => self.line.config.single_line_if_else_max_width(),
             _ => self.line.config.max_width(),
         };
-        let is_long = len > limit + 5;
+        let is_long = || {
+            let mut left = limit + 5;
+            let text = self.line.context.snippet(expr.span);
+            text.lines().any(|line| {
+                let len = line.trim_start().len() + 1;
+                let is_too_long = len > left;
+                left = left.saturating_sub(len);
+                is_too_long
+            })
+        };
         let has_simple_block = |block: &Block| {
             matches!(&block.stmts[..], [] | [ast::Stmt { kind: StmtKind::Expr(_), .. }])
         };
@@ -415,7 +422,7 @@ impl Lines<'_, '_> {
             }
             _ => false,
         };
-        (is_long || !could_be).then_some(())
+        (!could_be || is_long()).then_some(())
     }
 
     fn if_else(&mut self, expr: &Expr, column: usize, at: At) -> Option<()> {

@@ -7,7 +7,7 @@ use crate::config::*;
 use crate::rewrite::{Rewrite, RewriteContext, RewriteErrorExt, RewriteResult};
 use crate::shape::Shape;
 use crate::spanned::Spanned;
-use crate::utils::{
+use crate::utils::{HasNewline, 
     first_line_width, is_single_line, last_line_width, trimmed_last_line_width, wrap_str,
 };
 
@@ -134,7 +134,7 @@ fn rewrite_pairs_multiline<T: Rewrite>(
         // The following test checks if we should keep two subexprs on the same
         // line. We do this if not doing so would create an orphan and there is
         // enough space to do so.
-        let offset = if result.contains('\n') {
+        let offset = if result.has_newline() {
             0
         } else {
             shape.used_width()
@@ -215,7 +215,7 @@ where
                 .next()
                 .map(|first_line| first_line.ends_with('{'))
                 .unwrap_or(false);
-        if !rhs_result.contains('\n') || allow_same_line {
+        if !rhs_result.has_newline() || allow_same_line {
             let one_line_width = last_line_width(&lhs_result, tab_spaces)
                 + pp.infix.len()
                 + first_line_width(rhs_result)

@@ -53,7 +53,48 @@ impl fmt::Display for Lifetime {
 #[derive(Clone, Debug)]
 pub struct Path {
     pub span: Span,
-    pub segments: Vec<PathSegment>,
+    pub segments: Segments,
+}
+
+/// Most paths are a single name, which needs no memory of its own.
+#[derive(Clone, Debug)]
+pub enum Segments {
+    One(PathSegment),
+    Many(Vec<PathSegment>),
+}
+
+impl Segments {
+    pub const fn new() -> Segments {
+        Segments::Many(Vec::new())
+    }
+
+    pub fn push(&mut self, segment: PathSegment) {
+        *self = match std::mem::take(self) {
+            Segments::Many(segments) if segments.is_empty() => Segments::One(segment),
+            Segments::Many(mut segments) => {
+                segments.push(segment);
+                Segments::Many(segments)
+            }
+            Segments::One(first) => Segments::Many(vec![first, segment]),
+        };
+    }
+}
+
+impl Default for Segments {
+    fn default() -> Segments {
+        Segments::new()
+    }
+}
+
+impl std::ops::Deref for Segments {
+    type Target = [PathSegment];
+
+    fn deref(&self) -> &[PathSegment] {
+        match self {
+            Segments::One(segment) => std::slice::from_ref(segment),
+            Segments::Many(segments) => segments,
+        }
+    }
 }
 
 impl PartialEq<Symbol> for Path {
@@ -65,7 +106,7 @@ impl PartialEq<Symbol> for Path {
 impl Path {
     pub fn from_ident(ident: Ident) -> Path {
         Path {
-            segments: vec![PathSegment::from_ident(ident)],
+            segments: Segments::One(PathSegment::from_ident(ident)),
             span: ident.span,
         }
     }

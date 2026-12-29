@@ -36,7 +36,7 @@ use crate::rewrite::{
 use crate::shape::{Indent, Shape};
 use crate::source_map::SpanUtils;
 use crate::spanned::Spanned;
-use crate::utils::{
+use crate::utils::{HasNewline, 
     filtered_str_fits, indent_next_line, is_empty_line, mk_sp, remove_trailing_white_spaces,
     rewrite_ident, trim_left_preserve_layout,
 };
@@ -408,8 +408,8 @@ fn handle_vec_semi(
     let nested_shape = mac_shape.block_indent(context.config.tab_spaces());
     let lhs = arg_vec[0].rewrite_result(context, nested_shape)?;
     let rhs = arg_vec[1].rewrite_result(context, nested_shape)?;
-    if !lhs.contains('\n')
-        && !rhs.contains('\n')
+    if !lhs.has_newline()
+        && !rhs.has_newline()
         && lhs.len() + rhs.len() + total_overhead <= shape.width
     {
         // macro_name(lhs; rhs) or macro_name[lhs; rhs]

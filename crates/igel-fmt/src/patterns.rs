@@ -18,7 +18,7 @@ use crate::shape::Shape;
 use crate::source_map::SpanUtils;
 use crate::spanned::Spanned;
 use crate::types::{PathContext, rewrite_path};
-use crate::utils::{
+use crate::utils::{HasNewline, 
     format_mutability, format_pinnedness_and_mutability, format_range_end, mk_sp,
     mk_sp_lo_plus_one, rewrite_ident,
 };
@@ -40,7 +40,7 @@ pub(crate) fn is_short_pattern(
     pat_str: &str,
 ) -> bool {
     // We also require that the pattern is reasonably 'small' with its literal width.
-    pat_str.len() <= 20 && !pat_str.contains('\n') && is_short_pattern_inner(context, pat)
+    pat_str.len() <= 20 && !pat_str.has_newline() && is_short_pattern_inner(context, pat)
 }
 
 fn is_short_pattern_inner(context: &RewriteContext<'_>, pat: &ast::Pat) -> bool {
@@ -407,7 +407,7 @@ fn rewrite_struct_pat(
     let has_trailing_comma = fmt.needs_trailing_separator();
 
     if ellipsis {
-        if fields_str.contains('\n') || fields_str.len() > one_line_width {
+        if fields_str.has_newline() || fields_str.len() > one_line_width {
             // Add a missing trailing comma.
             if !has_trailing_comma {
                 fields_str.push(',');

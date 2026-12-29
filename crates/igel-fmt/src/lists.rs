@@ -13,7 +13,7 @@ use crate::config::{Config, IndentStyle};
 use crate::rewrite::{ExceedsMaxWidthError, RewriteContext, RewriteError, RewriteResult};
 use crate::shape::{Indent, Shape};
 use crate::source_map::SnippetProvider;
-use crate::utils::{
+use crate::utils::{HasNewline, 
     count_newlines, first_line_width, last_line_width, mk_sp, starts_with_newline,
     unicode_str_width,
 };
@@ -149,15 +149,15 @@ impl ListItem {
     }
 
     pub(crate) fn is_different_group(&self) -> bool {
-        self.inner_as_ref().contains('\n')
+        self.inner_as_ref().has_newline()
             || self.pre_comment.is_some()
-            || self.post_comment.as_ref().is_some_and(|s| s.contains('\n'))
+            || self.post_comment.as_ref().is_some_and(|s| s.has_newline())
     }
 
     pub(crate) fn is_multiline(&self) -> bool {
-        self.inner_as_ref().contains('\n')
-            || self.pre_comment.as_ref().is_some_and(|s| s.contains('\n'))
-            || self.post_comment.as_ref().is_some_and(|s| s.contains('\n'))
+        self.inner_as_ref().has_newline()
+            || self.pre_comment.as_ref().is_some_and(|s| s.has_newline())
+            || self.post_comment.as_ref().is_some_and(|s| s.has_newline())
     }
 
     pub(crate) fn has_single_line_comment(&self) -> bool {
@@ -424,7 +424,7 @@ where
                 + first_line_width(comment.trim());
 
             let rewrite_post_comment = |item_max_width: &mut Option<usize>| {
-                if item_max_width.is_none() && !last && !inner_item.contains('\n') {
+                if item_max_width.is_none() && !last && !inner_item.has_newline() {
                     *item_max_width = Some(max_width_of_item_with_post_comment(
                         &cloned_items,
                         i,
@@ -449,7 +449,7 @@ where
                 } else if starts_with_newline(comment) {
                     false
                 } else {
-                    comment.trim().contains('\n') || unicode_str_width(comment.trim()) > width
+                    comment.trim().has_newline() || unicode_str_width(comment.trim()) > width
                 };
 
                 rewrite_comment(
@@ -495,7 +495,7 @@ where
                 result.push('\n');
                 result.push_str(indent_str);
             }
-            if formatted_comment.contains('\n') {
+            if formatted_comment.has_newline() {
                 item_max_width = None;
             }
             result.push_str(&formatted_comment);
@@ -589,7 +589,7 @@ pub(crate) fn extract_pre_comment(pre_snippet: &str) -> (Option<String>, ListIte
     let starts_with_single_line_comment = trimmed_pre_snippet.starts_with("//");
     if ends_with_block_comment {
         let comment_end = pre_snippet.rfind('/').unwrap();
-        if pre_snippet[comment_end..].contains('\n') {
+        if pre_snippet[comment_end..].has_newline() {
             (
                 Some(trimmed_pre_snippet.to_owned()),
                 ListItemCommentStyle::DifferentLine,
@@ -644,7 +644,7 @@ pub(crate) fn extract_post_comment(
     }
     // not comment or over two lines
     else if post_snippet.ends_with(separator)
-        && (!post_snippet.trim().starts_with("//") || post_snippet.trim().contains('\n'))
+        && (!post_snippet.trim().starts_with("//") || post_snippet.trim().has_newline())
     {
         post_snippet[..(post_snippet.len() - 1)].trim_matches(white_space)
     } else {

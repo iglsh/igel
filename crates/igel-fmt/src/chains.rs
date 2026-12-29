@@ -72,7 +72,7 @@ use crate::rewrite::{
 };
 use crate::shape::Shape;
 use crate::source_map::SpanUtils;
-use crate::utils::{
+use crate::utils::{HasNewline, 
     self, filtered_str_fits, first_line_width, last_line_extendable, last_line_width, mk_sp,
     rewrite_ident, trimmed_last_line_width, wrap_str,
 };
@@ -770,7 +770,7 @@ impl<'a> ChainFormatterShared<'a> {
         .saturating_sub(almost_total);
 
         let all_in_one_line = !self.children.iter().any(ChainItem::is_comment)
-            && self.rewrites.iter().all(|s| !s.contains('\n'))
+            && self.rewrites.iter().all(|s| !s.has_newline())
             && one_line_budget > 0;
         let last_shape = if all_in_one_line {
             shape.sub_width(last.tries, last.span)?
@@ -906,7 +906,7 @@ impl<'a> ChainFormatter for ChainFormatterBlock<'a> {
         let mut root_ends_with_block = parent.kind.is_block_like(context, &root_rewrite);
         let tab_width = context.config.tab_spaces().saturating_sub(shape.offset);
 
-        while root_rewrite.len() <= tab_width && !root_rewrite.contains('\n') {
+        while root_rewrite.len() <= tab_width && !root_rewrite.has_newline() {
             let item = &self.shared.children[0];
             if let ChainItemKind::Comment(..) = item.kind {
                 break;
@@ -991,7 +991,7 @@ impl<'a> ChainFormatter for ChainFormatterVisual<'a> {
     ) -> Result<(), RewriteError> {
         let parent_shape = shape.visual_indent(0);
         let mut root_rewrite = parent.rewrite_result(context, parent_shape)?;
-        let multiline = root_rewrite.contains('\n');
+        let multiline = root_rewrite.has_newline();
         self.offset = if multiline {
             last_line_width(&root_rewrite, context.config.tab_spaces())
                 .saturating_sub(shape.used_width())

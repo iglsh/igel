@@ -33,7 +33,7 @@ use crate::spanned::Spanned;
 use crate::stmt;
 use crate::string::{StringFormat, rewrite_string};
 use crate::types::{PathContext, rewrite_path};
-use crate::utils::{
+use crate::utils::{HasNewline, 
     colon_spaces, contains_skip, count_newlines, filtered_str_fits, first_line_ends_with,
     inner_attributes, last_line_extendable, last_line_width, mk_sp, outer_attributes,
     semicolon_for_expr, unicode_str_width, wrap_str,
@@ -494,7 +494,7 @@ fn rewrite_empty_block(
     if user_str.starts_with('{') && user_str.ends_with('}') {
         let comment_str = user_str[1..user_str.len() - 1].trim();
         if block.stmts.is_empty()
-            && !comment_str.contains('\n')
+            && !comment_str.has_newline()
             && !comment_str.starts_with("//")
             && comment_str.len() + 4 <= shape.width
         {
@@ -552,7 +552,7 @@ fn rewrite_single_line_block(
         let expr_str = block_expr.rewrite_result(context, expr_shape)?;
         let label_str = rewrite_label(context, label);
         let result = format!("{prefix}{label_str}{{ {expr_str} }}");
-        if result.len() <= shape.width && !result.contains('\n') {
+        if result.len() <= shape.width && !result.has_newline() {
             return Ok(result);
         }
     }
@@ -635,7 +635,7 @@ fn rewrite_block_inner(
     let result_str =
         rewrite_block_with_visitor(context, &prefix, block, attrs, label, shape, true)?;
     if allow_single_line
-        && result_str.lines().count() <= 3
+        && result_str.lines().nth(3).is_none()
         && let rw @ Ok(_) = rewrite_single_line_block(context, &prefix, block, attrs, label, shape)
     {
         return rw;
@@ -875,7 +875,7 @@ impl<'a> ControlFlow<'a> {
             let (if_expr, else_expr) = match (
                 stmt::Stmt::from_simple_block(context, self.block, None),
                 stmt::Stmt::from_simple_block(context, else_node, None),
-                pat_expr_str.contains('\n'),
+                pat_expr_str.has_newline(),
             ) {
                 (Some(if_expr), Some(else_expr), false) => (if_expr, else_expr),
                 _ => return None,
@@ -887,7 +887,7 @@ impl<'a> ControlFlow<'a> {
             let new_width = new_width.checked_sub(if_str.len())?;
             let else_str = else_expr.rewrite(context, Shape::legacy(new_width, Indent::empty()))?;
 
-            if if_str.contains('\n') || else_str.contains('\n') {
+            if if_str.has_newline() || else_str.has_newline() {
                 return None;
             }
 
@@ -1054,7 +1054,7 @@ impl<'a> ControlFlow<'a> {
             .config
             .max_width()
             .saturating_sub(constr_shape.used_width() + offset + brace_overhead);
-        let force_newline_brace = (pat_expr_string.contains('\n')
+        let force_newline_brace = (pat_expr_string.has_newline()
             || pat_expr_string.len() > one_line_budget)
             && (!last_line_extendable(&pat_expr_string)
                 || last_line_offsetted(shape.used_width(), &pat_expr_string));
@@ -1103,7 +1103,7 @@ impl<'a> ControlFlow<'a> {
             " "
         };
 
-        let used_width = if pat_expr_string.contains('\n') {
+        let used_width = if pat_expr_string.has_newline() {
             last_line_width(&pat_expr_string, context.config.tab_spaces())
         } else {
             // 2 = spaces after keyword and condition.
@@ -1754,7 +1754,7 @@ fn rewrite_index(
 
     let offset = last_line_width(&expr_str, context.config.tab_spaces()) + 1;
     let rhs_overhead = shape.rhs_overhead(context.config);
-    let index_shape = if expr_str.contains('\n') {
+    let index_shape = if expr_str.has_newline() {
         Shape::legacy(context.config.max_width(), shape.indent)
             .offset_left(offset, index.span())
             .and_then(|shape| shape.sub_width(1 + rhs_overhead, index.span()))
@@ -1774,7 +1774,7 @@ fn rewrite_index(
 
     // Return if index fits in a single line.
     match orig_index_rw {
-        Ok(ref index_str) if !index_str.contains('\n') => {
+        Ok(ref index_str) if !index_str.has_newline() => {
             return Ok(format!("{expr_str}[{index_str}]"));
         }
         _ => (),
@@ -1787,7 +1787,7 @@ fn rewrite_index(
         .sub_width(1 + rhs_overhead, index.span())?;
     let new_index_rw = index.rewrite_result(context, index_shape);
     match (orig_index_rw, new_index_rw) {
-        (_, Ok(ref new_index_str)) if !new_index_str.contains('\n') => Ok(format!(
+        (_, Ok(ref new_index_str)) if !new_index_str.has_newline() => Ok(format!(
             "{}{}[{}]",
             expr_str,
             indent.to_string_with_newline(context.config),
@@ -1946,7 +1946,7 @@ pub(crate) fn wrap_struct_field(
     one_line_width: usize,
 ) -> RewriteResult {
     let should_vertical = context.config.indent_style() == IndentStyle::Block
-        && (fields_str.contains('\n')
+        && (fields_str.has_newline()
             || !context.config.struct_lit_single_line()
             || fields_str.len() > one_line_width);
 
@@ -2277,7 +2277,7 @@ pub(crate) fn rewrite_assign_rhs_expr<R: Rewrite>(
     rhs_tactics: RhsTactics,
 ) -> RewriteResult {
     let last_line_width =
-        last_line_width(lhs, context.config.tab_spaces()).saturating_sub(if lhs.contains('\n') {
+        last_line_width(lhs, context.config.tab_spaces()).saturating_sub(if lhs.has_newline() {
             shape.indent.width()
         } else {
             0
@@ -2358,7 +2358,7 @@ fn choose_rhs<R: Rewrite>(
 ) -> RewriteResult {
     match orig_rhs {
         Ok(ref new_str) if new_str.is_empty() => Ok(String::new()),
-        Ok(ref new_str) if !new_str.contains('\n') && unicode_str_width(new_str) <= shape.width => {
+        Ok(ref new_str) if !new_str.has_newline() && unicode_str_width(new_str) <= shape.width => {
             Ok(format!(" {new_str}"))
         }
         _ => {
@@ -2439,7 +2439,7 @@ pub(crate) fn prefer_next_line(
     rhs_tactics: RhsTactics,
 ) -> bool {
     rhs_tactics == RhsTactics::ForceNextLineWithoutIndent
-        || !next_line_rhs.contains('\n')
+        || !next_line_rhs.has_newline()
         || count_newlines(orig_rhs) > count_newlines(next_line_rhs) + 1
         || first_line_ends_with(orig_rhs, '(') && !first_line_ends_with(next_line_rhs, '(')
         || first_line_ends_with(orig_rhs, '{') && !first_line_ends_with(next_line_rhs, '{')

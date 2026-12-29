@@ -28,7 +28,7 @@ use crate::skip::{SkipContext, is_skip_attr};
 use crate::source_map::{SnippetProvider, SpanUtils};
 use crate::spanned::Spanned;
 use crate::stmt::Stmt;
-use crate::utils::{
+use crate::utils::{HasNewline, 
     self, contains_skip, count_newlines, depr_skip_annotation, format_safety, inner_attributes,
     last_line_width, mk_sp, ptr_vec_to_ref_vec, rewrite_ident, starts_with_newline,
 };
@@ -335,7 +335,7 @@ impl<'b, 'a: 'b> FmtVisitor<'a> {
                     }
                     let span_in_between = mk_sp(last_hi, span.lo() + BytePos::from_usize(offset));
                     let snippet_in_between = self.snippet(span_in_between);
-                    let mut comment_on_same_line = !snippet_in_between.contains('\n');
+                    let mut comment_on_same_line = !snippet_in_between.has_newline();
 
                     let mut comment_shape =
                         Shape::indented(self.block_indent, config).comment(config);
@@ -398,7 +398,7 @@ impl<'b, 'a: 'b> FmtVisitor<'a> {
                     }
                 }
                 CodeCharKind::Normal if skip_normal(sub_slice) => {
-                    extra_newline = prev_ends_with_newline && sub_slice.contains('\n');
+                    extra_newline = prev_ends_with_newline && sub_slice.has_newline();
                     continue;
                 }
                 CodeCharKind::Normal => {
@@ -857,20 +857,20 @@ impl<'b, 'a: 'b> FmtVisitor<'a> {
         self.visit_items_with_reordering(&ptr_vec_to_ref_vec(items));
     }
 
-    fn walk_stmts(&mut self, stmts: &[Stmt<'_>], include_current_empty_semi: bool) {
-        if stmts.is_empty() {
-            return;
-        }
-
-        // Extract leading `use ...;`.
-        let items: Vec<_> = stmts
-            .iter()
-            .take_while(|stmt| stmt.to_item().is_some_and(is_use_item))
-            .filter_map(|stmt| stmt.to_item())
-            .collect();
-
-        if items.is_empty() {
-            self.visit_stmt(&stmts[0], include_current_empty_semi);
+    fn walk_stmts(&mut self, mut stmts: &[Stmt<'_>], mut include_current_empty_semi: bool) {
+        while let Some(first) = stmts.first() {
+            // Extract leading `use ...;`.
+            let items: Vec<_> = stmts
+                .iter()
+                .map_while(|stmt| stmt.to_item().filter(|item| is_use_item(item)))
+                .collect();
+            if !items.is_empty() {
+                self.visit_items_with_reordering(&items);
+                stmts = &stmts[items.len()..];
+                include_current_empty_semi = false;
+                continue;
+            }
+            self.visit_stmt(first, include_current_empty_semi);
 
             // FIXME(calebcartwright 2021-01-03) - This exists strictly to maintain legacy
             // formatting where rustfmt would preserve redundant semicolons on Items in a
@@ -884,19 +884,11 @@ impl<'b, 'a: 'b> FmtVisitor<'a> {
             // should toss these as well, but doing so at this time would
             // break the Stability Guarantee
             // N.B. This could be updated to utilize the version gates.
-            let include_next_empty = if stmts.len() > 1 {
-                matches!(
-                    (&stmts[0].as_ast_node().kind, &stmts[1].as_ast_node().kind),
-                    (ast::StmtKind::Item(_), ast::StmtKind::Empty)
-                )
-            } else {
-                false
-            };
-
-            self.walk_stmts(&stmts[1..], include_next_empty);
-        } else {
-            self.visit_items_with_reordering(&items);
-            self.walk_stmts(&stmts[items.len()..], false);
+            include_current_empty_semi = matches!(first.as_ast_node().kind, ast::StmtKind::Item(_))
+                && stmts
+                    .get(1)
+                    .is_some_and(|next| matches!(next.as_ast_node().kind, ast::StmtKind::Empty));
+            stmts = &stmts[1..];
         }
     }
 

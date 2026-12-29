@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 use std::cmp::{Ordering, max, min};
 
+use crate::utils::HasNewline;
 use crate::syntax::ast;
 use crate::syntax::span::{BytePos, DUMMY_SP, Span};
 use crate::syntax::symbol::Ident;
@@ -98,7 +99,7 @@ impl ast::Local {
 
             if let Some(ref ty) = self.ty {
                 let separator = type_annotation_separator(context.config);
-                let ty_shape = if pat_str.contains('\n') {
+                let ty_shape = if pat_str.has_newline() {
                     shape.with_max_width(context.config)
                 } else {
                     shape
@@ -147,7 +148,7 @@ impl ast::Local {
                 } else {
                     result.as_str()
                 };
-                let force_newline_else = pat_str.contains('\n')
+                let force_newline_else = pat_str.has_newline()
                     || !same_line_else_kw_and_brace(init_str, context, else_kw_span, nested_shape);
                 let else_kw = rewrite_else_kw_with_comments(
                     force_newline_else,
@@ -181,7 +182,7 @@ impl ast::Local {
                 let mut rw_else_block =
                     rewrite_let_else_block(block, allow_single_line, context, shape)?;
 
-                let single_line_else = !rw_else_block.contains('\n');
+                let single_line_else = !rw_else_block.has_newline();
                 // +1 for the trailing `;`
                 let else_block_exceeds_width = rw_else_block.len() + 1 > available_space;
 
@@ -214,7 +215,7 @@ fn same_line_else_kw_and_brace(
     else_kw_span: Span,
     init_shape: Shape,
 ) -> bool {
-    if !init_str.contains('\n') {
+    if !init_str.has_newline() {
         // initializer expression is single lined. The "else {" can only be placed on the same line
         // as the initializer expression if there is enough room for it.
         // 7 = ` else {`
@@ -244,7 +245,7 @@ fn same_line_else_kw_and_brace(
 }
 
 fn allow_single_line_let_else_block(result: &str, block: &ast::Block) -> bool {
-    if result.contains('\n') {
+    if result.has_newline() {
         return false;
     }
 
@@ -461,7 +462,7 @@ impl<'a> FmtVisitor<'a> {
         block: &ast::Block,
         inner_attrs: Option<&[ast::Attribute]>,
     ) -> Option<String> {
-        if fn_str.contains('\n') || inner_attrs.is_some_and(|a| !a.is_empty()) {
+        if fn_str.has_newline() || inner_attrs.is_some_and(|a| !a.is_empty()) {
             return None;
         }
 
@@ -483,7 +484,7 @@ impl<'a> FmtVisitor<'a> {
             .rewrite(&self.get_context(), self.shape())?;
 
         let width = self.block_indent.width() + fn_str.len() + res.len() + 5;
-        if !res.contains('\n') && width <= self.config.max_width() {
+        if !res.has_newline() && width <= self.config.max_width() {
             Some(format!("{fn_str} {{ {res} }}"))
         } else {
             None
@@ -632,8 +633,8 @@ impl<'a> FmtVisitor<'a> {
         let mut items: Vec<_> = itemize_list_with(self.config.struct_variant_width());
 
         // If one of the variants use multiple lines, use multi-lined formatting for all variants.
-        let has_multiline_variant = items.iter().any(|item| item.inner_as_ref().contains('\n'));
-        let has_single_line_variant = items.iter().any(|item| !item.inner_as_ref().contains('\n'));
+        let has_multiline_variant = items.iter().any(|item| item.inner_as_ref().has_newline());
+        let has_single_line_variant = items.iter().any(|item| !item.inner_as_ref().has_newline());
         if has_multiline_variant && has_single_line_variant {
             items = itemize_list_with(0);
         }
@@ -796,7 +797,7 @@ pub(crate) fn format_impl(
     let sep = offset.to_string_with_newline(context.config);
     result.push_str(&ref_and_type);
 
-    let where_budget = if result.contains('\n') {
+    let where_budget = if result.has_newline() {
         context.config.max_width()
     } else {
         context.budget(last_line_width(&result, context.config.tab_spaces()))
@@ -808,7 +809,7 @@ pub(crate) fn format_impl(
     if !contains_comment(&snippet[open_pos..])
         && items.is_empty()
         && generics.where_clause.predicates.len() == 1
-        && !result.contains('\n')
+        && !result.has_newline()
     {
         option.suppress_comma();
         option.snuggle();
@@ -849,7 +850,7 @@ pub(crate) fn format_impl(
 
     if is_impl_single_line(context, items.as_slice(), &result, &where_clause_str, item)? {
         result.push_str(&where_clause_str);
-        if where_clause_str.contains('\n') {
+        if where_clause_str.has_newline() {
             // If there is only one where-clause predicate
             // and the where-clause spans multiple lines,
             // then recover the suppressed comma in single line where-clause formatting
@@ -857,7 +858,7 @@ pub(crate) fn format_impl(
                 result.push(',');
             }
         }
-        if where_clause_str.contains('\n') || last_line_contains_single_line_comment(&result) {
+        if where_clause_str.has_newline() || last_line_contains_single_line_comment(&result) {
             result.push_str(&format!("{sep}{{{sep}}}"));
         } else {
             result.push_str(" {}");
@@ -867,7 +868,7 @@ pub(crate) fn format_impl(
 
     result.push_str(&where_clause_str);
 
-    let need_newline = last_line_contains_single_line_comment(&result) || result.contains('\n');
+    let need_newline = last_line_contains_single_line_comment(&result) || result.has_newline();
     match context.config.brace_style() {
         _ if need_newline => result.push_str(&sep),
         BraceStyle::AlwaysNextLine => result.push_str(&sep),
@@ -925,7 +926,7 @@ fn is_impl_single_line(
 
     Ok(context.config.empty_item_single_line()
         && items.is_empty()
-        && !result.contains('\n')
+        && !result.has_newline()
         && result.len() + where_clause_str.len() <= context.config.max_width()
         && !contains_comment(&snippet[open_pos..]))
 }
@@ -1010,7 +1011,7 @@ fn format_impl_ref_and_type(
     // 1 = space before the type.
     let budget = context.budget(used_space + 1);
     if let Some(self_ty_str) = self_ty.rewrite(context, Shape::legacy(budget, offset))
-        && !self_ty_str.contains('\n')
+        && !self_ty_str.has_newline()
     {
         if of_trait.is_some() {
             result.push_str(" for ");
@@ -1049,7 +1050,7 @@ fn rewrite_trait_ref(
     let used_space = 1 + polarity_str.len() + result_len;
     let shape = Shape::indented(offset + used_space, context.config);
     if let Ok(trait_ref_str) = trait_ref.rewrite_result(context, shape)
-        && !trait_ref_str.contains('\n')
+        && !trait_ref_str.has_newline()
     {
         return Ok(format!(" {polarity_str}{trait_ref_str}"));
     }
@@ -1225,7 +1226,7 @@ pub(crate) fn format_trait(
 
         // If the where-clause cannot fit on the same line,
         // put the where-clause on a new line
-        if !where_clause_str.contains('\n')
+        if !where_clause_str.has_newline()
             && last_line_width(&result, context.config.tab_spaces())
                 + where_clause_str.len()
                 + offset.width()
@@ -1275,7 +1276,7 @@ pub(crate) fn format_trait(
         }
         _ if context.config.empty_item_single_line()
             && items.is_empty()
-            && !result.contains('\n')
+            && !result.has_newline()
             && !contains_comment(&snippet[open_pos..]) =>
         {
             result.push_str(" {}");
@@ -1286,7 +1287,7 @@ pub(crate) fn format_trait(
         }
         BraceStyle::PreferSameLine => result.push(' '),
         BraceStyle::SameLineWhere => {
-            if result.contains('\n')
+            if result.has_newline()
                 || (!generics.where_clause.predicates.is_empty() && !items.is_empty())
             {
                 result.push_str(&offset.to_string_with_newline(context.config));
@@ -1315,7 +1316,7 @@ pub(crate) fn format_trait(
         result.push_str(&inner_indent_str);
         result.push_str(visitor.buffer.trim());
         result.push_str(&outer_indent_str);
-    } else if result.contains('\n') {
+    } else if result.has_newline() {
         result.push_str(&outer_indent_str);
     }
 
@@ -1351,8 +1352,8 @@ impl<'a> Rewrite for TraitAliasBounds<'a> {
             option,
         )?;
 
-        let fits_single_line = !generic_bounds_str.contains('\n')
-            && !where_str.contains('\n')
+        let fits_single_line = !generic_bounds_str.has_newline()
+            && !where_str.has_newline()
             && generic_bounds_str.len() + where_str.len() < shape.width;
         let space = if generic_bounds_str.is_empty() || where_str.is_empty() {
             Cow::from("")
@@ -1472,7 +1473,7 @@ pub(crate) fn format_struct_struct(
     let overhead = if fields.is_empty() { 1 } else { 0 };
     let total_width = result.len() + generics_str.len() + overhead;
     if !generics_str.is_empty()
-        && !generics_str.contains('\n')
+        && !generics_str.has_newline()
         && total_width > context.config.max_width()
     {
         result.push('\n');
@@ -1501,8 +1502,8 @@ pub(crate) fn format_struct_struct(
         one_line_budget,
     )?;
 
-    if !items_str.contains('\n')
-        && !result.contains('\n')
+    if !items_str.has_newline()
+        && !result.has_newline()
         && items_str.len() <= one_line_budget
         && !last_line_contains_single_line_comment(&items_str)
     {
@@ -1651,8 +1652,8 @@ fn format_tuple_struct(
     }
 
     if !where_clause_str.is_empty()
-        && !where_clause_str.contains('\n')
-        && (result.contains('\n')
+        && !where_clause_str.has_newline()
+        && (result.has_newline()
             || offset.block_indent + result.len() + where_clause_str.len() + 1
                 > context.config.max_width())
     {
@@ -1946,7 +1947,7 @@ pub(crate) fn rewrite_struct_field(
         .and_then(|ty_shape| field.ty.rewrite_result(context, ty_shape).ok());
 
     if let Some(ref ty) = orig_ty
-        && !ty.contains('\n')
+        && !ty.has_newline()
         && !contains_comment(context.snippet(missing_span))
     {
         return Ok(attr_prefix + &spacing + ty);
@@ -2246,7 +2247,7 @@ impl Rewrite for ast::Param {
             let num_attrs = self.attrs.len();
             (
                 mk_sp(self.attrs[num_attrs - 1].span.hi(), self.pat.span.lo()),
-                param_attrs_result.contains('\n'),
+                param_attrs_result.has_newline(),
                 self.attrs.iter().any(|a| a.is_doc_comment()),
             )
         } else {
@@ -2473,7 +2474,7 @@ fn rewrite_fn_base(
         .output
         .rewrite_result(context, Shape::indented(indent, context.config))?;
 
-    let multi_line_ret_str = ret_str.contains('\n');
+    let multi_line_ret_str = ret_str.has_newline();
     let ret_str_len = if multi_line_ret_str { 0 } else { ret_str.len() };
 
     // Params.
@@ -2521,7 +2522,7 @@ fn rewrite_fn_base(
     )?;
 
     let put_params_in_block = match context.config.indent_style() {
-        IndentStyle::Block => param_str.contains('\n') || param_str.len() > one_line_budget,
+        IndentStyle::Block => param_str.has_newline() || param_str.len() > one_line_budget,
         _ => false,
     } && !fd.inputs.is_empty();
 
@@ -2575,7 +2576,7 @@ fn rewrite_fn_base(
             // If our params are block layout then we surely must have space.
             IndentStyle::Block if put_params_in_block || fd.inputs.is_empty() => false,
             _ if params_last_line_contains_comment => false,
-            _ if result.contains('\n') || multi_line_ret_str => true,
+            _ if result.has_newline() || multi_line_ret_str => true,
             _ => {
                 // If the return type would push over the max width, then put the return type on
                 // a new line. With the +1 for the signature length an additional space between
@@ -2680,7 +2681,7 @@ fn rewrite_fn_base(
         ast::FnRetTy::Ty(ref ty) => ty.span.hi(),
     };
 
-    let is_params_multi_lined = param_str.contains('\n');
+    let is_params_multi_lined = param_str.has_newline();
 
     let space = if put_params_in_block && ret_str.is_empty() {
         WhereClauseSpace::Space
@@ -2870,7 +2871,7 @@ fn compute_budgets_for_params(
     force_vertical_layout: bool,
 ) -> (usize, usize, Indent) {
     // Try keeping everything on the same line.
-    if !result.contains('\n') && !force_vertical_layout {
+    if !result.has_newline() && !force_vertical_layout {
         // 2 = `()`, 3 = `() `, space is before ret_string.
         let overhead = if ret_str_len == 0 { 2 } else { 3 };
         let mut used_space = indent.width() + result.len() + ret_str_len + overhead;
@@ -3007,7 +3008,7 @@ fn rewrite_where_clause_rfc_style(
 
     // 6 = `where `
     let clause_sep =
-        if allow_single_line && !preds_str.contains('\n') && 6 + preds_str.len() <= shape.width
+        if allow_single_line && !preds_str.has_newline() && 6 + preds_str.len() <= shape.width
             || force_single_line
         {
             Cow::from(" ")
@@ -3214,7 +3215,7 @@ fn rewrite_where_clause(
         terminator.len()
     };
     if on_new_line
-        || preds_str.contains('\n')
+        || preds_str.has_newline()
         || shape.indent.width() + " where ".len() + preds_str.len() + end_length > shape.width
     {
         Ok(format!(
@@ -3344,7 +3345,7 @@ fn format_generics(
     } else {
         (
             brace_pos == BracePos::ForceSameLine
-                || (result.contains('\n') && brace_style == BraceStyle::PreferSameLine
+                || (result.has_newline() && brace_style == BraceStyle::PreferSameLine
                     || brace_style != BraceStyle::AlwaysNextLine)
                 || trimmed_last_line_width(&result) == 1,
             rewrite_missing_comment(
