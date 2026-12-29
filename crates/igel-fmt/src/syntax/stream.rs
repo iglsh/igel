@@ -1,5 +1,6 @@
 //! Token streams: ranges of a lexed file.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use super::span::{DUMMY_SP, Span};
@@ -14,6 +15,39 @@ pub struct TokenBuf {
     pub tokens: Vec<Token>,
     /// For each opening delimiter the index of the closing one, 0 for all other tokens.
     pub closing: Vec<u32>,
+}
+
+thread_local! {
+    /// The memory of tokens no longer in use, as each file needs about as much of it.
+    static SPARE: RefCell<Vec<(Vec<Token>, Vec<u32>)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The number of files, or pieces of code, a thread works on at the same time.
+const MAX_SPARE: usize = 3;
+
+/// Empty vectors for the tokens of `len` bytes of source.
+pub(super) fn empty_tokens(len: usize) -> (Vec<Token>, Vec<u32>) {
+    let spare = SPARE.with_borrow_mut(Vec::pop);
+    let (mut tokens, mut closing) = spare.unwrap_or_default();
+    tokens.reserve(len / 4);
+    closing.reserve(len / 4);
+    (tokens, closing)
+}
+
+impl Drop for TokenBuf {
+    fn drop(&mut self) {
+        let mut tokens = std::mem::take(&mut self.tokens);
+        let mut closing = std::mem::take(&mut self.closing);
+        tokens.clear();
+        closing.clear();
+        // Fails when the thread ends.
+        let _ = SPARE.try_with(|spare| {
+            let mut spare = spare.borrow_mut();
+            if spare.len() < MAX_SPARE {
+                spare.push((tokens, closing));
+            }
+        });
+    }
 }
 
 impl TokenBuf {

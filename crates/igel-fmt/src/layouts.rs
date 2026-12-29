@@ -98,7 +98,15 @@ fn hash(bytes: &[u8]) -> u64 {
             word(&chunk[8..]) ^ 0xe703_7ed1_a0b4_28db,
         );
     }
-    let (a, b) = rest.split_at(rest.len().min(8));
-    hash = mix(word(a) ^ hash, word(b) ^ 0x8ebc_6af0_9c88_c6e3);
+    // The last 16 bytes, some of them again, or all if there are fewer.
+    let (a, b) = match bytes.last_chunk::<16>() {
+        _ if rest.is_empty() => (0, 0),
+        Some(last) => (word(&last[..8]), word(&last[8..])),
+        None => {
+            let (a, b) = rest.split_at(rest.len().min(8));
+            (word(a), word(b))
+        }
+    };
+    hash = mix(a ^ hash, b ^ 0x8ebc_6af0_9c88_c6e3);
     mix(hash, 0x5899_65cc_7537_4cc3)
 }

@@ -8,7 +8,7 @@ use unicode_ident::{is_xid_continue, is_xid_start};
 
 use super::ast::AttrStyle;
 use super::span::{BytePos, Span};
-use super::stream::TokenBuf;
+use super::stream::{TokenBuf, empty_tokens};
 use super::symbol::{Edition, Symbol};
 use super::token::{CommentKind, Lit, LitKind, Token, TokenKind};
 use super::{PResult, SyntaxError};
@@ -31,8 +31,7 @@ pub(crate) fn lex_until_error(src: Rc<str>, edition: Edition) -> (TokenBuf, Opti
         pos: 0,
         edition,
     };
-    let mut tokens = Vec::with_capacity(src.len() / 4);
-    let mut closing = Vec::with_capacity(src.len() / 4);
+    let (mut tokens, mut closing) = empty_tokens(src.len());
     let mut open: Vec<usize> = Vec::new();
     let start = if u32::try_from(src.len()).is_err() {
         Err(SyntaxError::new("the file is too large", Span::default()))

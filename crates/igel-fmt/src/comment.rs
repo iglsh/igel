@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::iter;
 
-use memchr::{memchr, memchr_iter, memmem};
+use memchr::{memchr, memchr_iter, memmem, memrchr};
 
 use crate::syntax::span::Span;
 
@@ -1819,28 +1819,34 @@ pub(crate) fn recover_comment_removed(
 
 pub(crate) fn filter_normal_code(code: &str) -> Cow<'_, str> {
     if may_have_comment(code) {
-        filter_normal_code_slowly(code).into()
+        without_comments(code).into()
     } else {
         code.into()
     }
 }
 
-fn filter_normal_code_slowly(code: &str) -> String {
-    let mut buffer = String::with_capacity(code.len());
-    LineClasses::new(code).for_each(|(kind, line)| match kind {
-        FullCodeCharKind::Normal
-        | FullCodeCharKind::StartString
-        | FullCodeCharKind::InString
-        | FullCodeCharKind::EndString => {
-            buffer.push_str(&line);
-            buffer.push('\n');
-        }
-        _ => (),
-    });
-    if !code.ends_with('\n') && buffer.ends_with('\n') {
-        buffer.pop();
+/// Without the lines that end in a comment.
+fn without_comments(code: &str) -> String {
+    let bytes = code.as_bytes();
+    let mut kept = String::with_capacity(code.len());
+    // Up to where lines were kept or left out.
+    let mut start = 0;
+    for comment in Comments::new(code) {
+        let line_start = memrchr(b'\n', &bytes[start..comment.start.max(start)])
+            .map_or(start, |newline| start + newline + 1);
+        kept.push_str(&code[start..line_start]);
+        start = if comment.end == code.len() {
+            comment.end
+        } else {
+            memrchr(b'\n', &bytes[comment.clone()])
+                .map_or(line_start, |newline| comment.start + newline + 1)
+        };
     }
-    buffer
+    kept.push_str(&code[start..]);
+    if start == code.len() && !code.ends_with('\n') && kept.ends_with('\n') {
+        kept.pop();
+    }
+    kept
 }
 
 fn comment_slices(code: &str) -> impl Iterator<Item = &str> {
@@ -1942,7 +1948,9 @@ mod slow;
 
 #[cfg(test)]
 mod test {
-    use super::slow::{SlowCommentCodeSlices, UngroupedCommentCodeSlices};
+    use super::slow::{
+        SlowCommentCodeSlices, UngroupedCommentCodeSlices, filter_normal_code_slowly,
+    };
     use super::*;
 
     #[test]

@@ -18,13 +18,6 @@ pub(crate) struct SnippetProvider {
     comment_marks: OnceCell<Vec<u32>>,
 }
 
-/// First and last line, counted from 1.
-#[derive(Clone, Copy)]
-pub(crate) struct LineRange {
-    pub(crate) lo: usize,
-    pub(crate) hi: usize,
-}
-
 impl SnippetProvider {
     pub(crate) fn new(src: Rc<str>) -> SnippetProvider {
         SnippetProvider {
@@ -64,12 +57,6 @@ impl SnippetProvider {
         marks.get(next).is_some_and(|mark| mark + 1 < span.hi().0)
     }
 
-    pub(crate) fn lookup_line_range(&self, span: Span) -> LineRange {
-        LineRange {
-            lo: self.line_of_byte_pos(span.lo()),
-            hi: self.line_of_byte_pos(span.hi()),
-        }
-    }
 }
 
 pub(crate) trait SpanUtils {

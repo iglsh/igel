@@ -8,6 +8,8 @@
 
 use std::cmp::Ordering;
 
+use memchr::memchr_iter;
+
 use crate::syntax::ast;
 use crate::syntax::span::Span;
 use crate::syntax::symbol::sym;
@@ -284,16 +286,16 @@ impl FmtVisitor<'_> {
         item_kind: ReorderableItemKind,
         in_group: bool,
     ) -> usize {
-        let mut last = self.snippet_provider.lookup_line_range(items[0].span());
+        let source = self.snippet_provider.entire_snippet().as_bytes();
+        let mut last_hi = items[0].span().lo().to_usize();
         let item_length = items
             .iter()
             .take_while(|ppi| {
                 item_kind.is_same_item_kind(ppi)
                     && (!in_group || {
-                        let current = self.snippet_provider.lookup_line_range(ppi.span());
-                        let in_same_group = current.lo < last.hi + 2;
-                        last = current;
-                        in_same_group
+                        let between = last_hi..ppi.span().lo().to_usize();
+                        last_hi = ppi.span().hi().to_usize();
+                        memchr_iter(b'\n', &source[between]).nth(1).is_none()
                     })
             })
             .count();

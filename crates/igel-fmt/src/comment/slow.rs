@@ -2,7 +2,7 @@
 
 use std::iter;
 
-use super::{CharClasses, CodeCharKind, FullCodeCharKind};
+use super::{CharClasses, CodeCharKind, FullCodeCharKind, LineClasses};
 
 /// Iterator over functional and commented parts of a string. Any part of a string is either
 /// functional code, either *one* block comment, either *one* line comment. Whitespace between
@@ -137,4 +137,22 @@ impl<'a> Iterator for SlowCommentCodeSlices<'a> {
 
         Some(res)
     }
+}
+
+pub(super) fn filter_normal_code_slowly(code: &str) -> String {
+    let mut buffer = String::with_capacity(code.len());
+    LineClasses::new(code).for_each(|(kind, line)| match kind {
+        FullCodeCharKind::Normal
+        | FullCodeCharKind::StartString
+        | FullCodeCharKind::InString
+        | FullCodeCharKind::EndString => {
+            buffer.push_str(&line);
+            buffer.push('\n');
+        }
+        _ => (),
+    });
+    if !code.ends_with('\n') && buffer.ends_with('\n') {
+        buffer.pop();
+    }
+    buffer
 }

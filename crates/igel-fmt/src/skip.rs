@@ -109,6 +109,13 @@ pub(crate) fn is_skip_attr(segments: &[ast::PathSegment]) -> bool {
 
 fn get_skip_names(kind: &str, attrs: &[ast::Attribute]) -> Vec<String> {
     let mut skip_names = vec![];
+    let is_candidate = |attr: &ast::Attribute| match &attr.kind {
+        ast::AttrKind::Normal(normal) => normal.path.segments.len() == 3,
+        _ => false,
+    };
+    if !attrs.iter().any(is_candidate) {
+        return skip_names;
+    }
     let path = format!("{RUSTFMT}::{SKIP}::{kind}");
     for attr in attrs {
         // crate::syntax::ast::Path is implemented partialEq
