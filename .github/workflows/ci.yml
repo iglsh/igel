@@ -57,8 +57,11 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           submodules: recursive
           token: ${{ secrets.IGLBOT_TOKEN || github.token }}
+      # `igl lint` and URC compile std from its source.
       - uses: dtolnay/rust-toolchain@stable
         if: runner.os != 'macOS'
+        with:
+          components: rust-src
       # The upstream std source/dependency recipe is versioned together.
       - uses: dtolnay/rust-toolchain@1.98.1
         if: runner.os == 'macOS'
