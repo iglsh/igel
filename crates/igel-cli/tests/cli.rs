@@ -2239,6 +2239,53 @@ fn clippy_lints_members_while_build_scripts_see_the_real_rustc() {
 }
 
 #[test]
+fn lint_checks_members_with_the_linter_of_urc() {
+    let p = Project::new();
+    p.write(
+        "Cargo.toml",
+        &format!("{LIB_MANIFEST}\n[lints.clippy]\nneedless_return = \"allow\"\n"),
+    );
+    p.write(
+        "src/main.rs",
+        "fn five() -> i32 {\n    return 5;\n}\n\nfn main() {\n    let v = vec![five(); std::env::args().count()];\n    if v.len() == 0 {}\n    let x = five() == 5;\n    println!(\"{}\", x == true);\n}\n",
+    );
+    let out = p.ok(&["lint"]);
+    assert!(out.contains("length comparison to zero"), "{out}");
+    assert!(out.contains("clippy::len_zero"), "{out}");
+    assert!(out.contains(&native("src/main.rs:7:8")), "{out}");
+    assert!(!out.contains("return"), "{out}");
+    // Again, from the cache.
+    assert!(p.ok(&["lint"]).contains("clippy::len_zero"));
+    // Not in a build, nor after one.
+    assert!(!p.ok(&["check", "--compiler", "urc"]).contains("len_zero"));
+
+    let out = p.igl(&["lint", "--", "-D", "warnings"]);
+    assert!(!out.status.success(), "{}", text(&out));
+    let out = p.ok(&["lint", "--", "-A", "clippy::len_zero"]);
+    assert!(!out.contains("len_zero") && out.contains("bool_comparison"), "{out}");
+    let out = p.ok(&["lint", "--message-format", "json"]);
+    assert!(out.contains(r#""code":"clippy::len_zero""#), "{out}");
+
+    p.ok(&["lint", "--fix", "--allow-no-vcs"]);
+    let source = p.read("src/main.rs");
+    assert!(source.contains("if v.is_empty() {}"), "{source}");
+    assert!(source.contains("println!(\"{x}\");") || source.contains("println!(\"{}\", x);"), "{source}");
+    assert!(source.contains("return 5;"), "{source}");
+    p.ok(&["lint", "--", "-D", "warnings"]);
+
+    // Other settings, other findings.
+    p.write("src/main.rs", "fn main() { f(1, 2); }\nfn f(_: u8, _: u8) {}\n");
+    assert!(!p.ok(&["lint"]).contains("too_many_arguments"));
+    p.write("clippy.toml", "too-many-arguments-threshold = 1\n");
+    assert!(p.ok(&["lint"]).contains("too_many_arguments"));
+
+    assert!(p.ok(&["lint", "--explain", "len_zero"]).contains("What it does"));
+    assert!(p.ok(&["lint", "--list"]).contains("clippy::len_zero"));
+    assert!(!p.igl(&["lint", "--explain", "nothing"]).status.success());
+    assert!(!p.igl(&["lint", "--compiler", "rustc"]).status.success());
+}
+
+#[test]
 fn trim_paths_keeps_this_machines_paths_out_of_the_binary() {
     let p = Project::new();
     p.write(

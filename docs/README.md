@@ -15,6 +15,7 @@ If you are new to Igel, start with the [Installation Guide](installation.md) and
 | [Manifests](manifests.md) | Working with standard `Cargo.toml` or standalone `Igel.toml` configurations |
 | [Configuration](configuration.md) | Complete settings reference, precedence hierarchy, and global/project options via `igl config` |
 | [Testing & Coverage](testing.md) | Pipelined test execution, failure isolation, flaky-test retries, cached runs, and `igl coverage` |
+| [Lints](lints.md) | `igl lint`: levels, `clippy.toml`, automatic fixes, and which of clippy's and rustc's lints it has |
 | [Caching Deep Dive](caching.md) | Cryptographic unit keys, invalidation triggers, concurrent process safety, and store maintenance |
 | [Performance Tuning](performance.md) | Scheduler mechanics, jobserver sharing, memory management, and bottleneck diagnosis |
 | [CI & Remote Caching](ci.md) | Setting up remote stores, Cairn cache servers, portable cache bundles, and matrix sharding |

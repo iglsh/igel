@@ -8,6 +8,9 @@ Igel uses `YEAR.MINOR.PATCH` for stable versions. Release candidates append
 
 ## [Unreleased]
 
+- `igl lint` checks a workspace with Igel's own linter, a part of URC. It has 578 of clippy's and
+  rustc's lints under their names, reads `[lints]`, attributes and `clippy.toml`, and `--fix`
+  applies what it suggests. `igl clippy` still runs clippy.
 - URC unwinds panics, has native thread-locals and builds against the toolchain's own std and
   libtest by default.
 - URC checks borrows and lifetimes through calls, closures and destructors.
