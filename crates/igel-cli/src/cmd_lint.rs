@@ -4,6 +4,7 @@
 use anyhow::{Result, bail};
 use colored::Colorize;
 use igel_common::hash::HashBuilder;
+use igel_common::{CompilationUnit, CrateSource, CrateType};
 use std::path::Path;
 use urc::lint::{Group, LintId};
 
@@ -41,6 +42,14 @@ fn add_linter(plan: &mut Plan, flags: &[String]) {
         .filter(|node| node.unit.ext.member && node.unit.uses_urc(true))
         .map(|node| node.id)
         .collect();
+    // All that's needed of the other packages is what they are, not whether they are right.
+    let others: Vec<_> = (plan.graph.nodes().iter())
+        .filter(|node| is_known_good(&node.unit) && node.unit.uses_urc(true))
+        .map(|node| node.id)
+        .collect();
+    for id in others {
+        plan.graph.node_mut(id).unit.ext.rustflags.push("--urc-interface-only".into());
+    }
     for id in ids {
         let unit = &mut plan.graph.node_mut(id).unit;
         unit.ext.rustflags.push(match settings(&unit.manifest_dir) {
@@ -49,6 +58,15 @@ fn add_linter(plan: &mut Plan, flags: &[String]) {
         });
         unit.lint_args.extend(flags.iter().cloned());
     }
+}
+
+/// A package as published, of which URC only has to make an interface.
+fn is_known_good(unit: &CompilationUnit) -> bool {
+    unit.check_only
+        && !unit.ext.for_host
+        && !unit.is_build_script
+        && unit.crate_type != CrateType::ProcMacro
+        && !matches!(unit.crate_id.source, CrateSource::Local)
 }
 
 /// What tells one `clippy.toml` from another.

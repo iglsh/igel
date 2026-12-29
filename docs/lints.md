@@ -31,7 +31,7 @@ A lint that this linter doesn't have may be named in all of these; it just never
 
 Findings look like the compiler's messages. `--message-format json` gives the same JSON as rustc, with the suggestions in it, so editors can show and apply them.
 
-Results are cached per package like those of any other compilation: a package is linted again when its source, dependencies, lint flags or `clippy.toml` change. Lints never run in `igl build`, `check` or `test`, whichever compiler they use.
+Results are cached per package like those of any other compilation: a package is linted again when its source, dependencies, lint flags or `clippy.toml` change. Packages from a registry or Git aren't linted, nor checked for errors: only their interface is made. Lints never run in `igl build`, `check` or `test`, whichever compiler they use.
 
 ## Fixes
 
