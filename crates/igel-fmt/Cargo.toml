@@ -7,10 +7,12 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+memchr = "2"
 unicode-ident = "1"
 unicode-width = "0.2"
 toml.workspace = true
 rayon.workspace = true
 
 [dev-dependencies]
+mimalloc = { version = "0.1", default-features = false }
 tempfile.workspace = true

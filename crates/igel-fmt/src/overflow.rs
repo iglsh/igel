@@ -24,7 +24,9 @@ use crate::shape::Shape;
 use crate::source_map::SpanUtils;
 use crate::spanned::Spanned;
 use crate::types::{SegmentParam, can_be_overflowed_type};
-use crate::utils::{count_newlines, extra_offset, first_line_width, last_line_width, mk_sp};
+use crate::utils::{
+    HasNewline, count_newlines, extra_offset, first_line_width, last_line_width, mk_sp,
+};
 
 /// A list of `format!`-like macros, that take a long format string and a list of arguments to
 /// format.
@@ -445,7 +447,7 @@ impl<'a> Context<'a> {
                     | ast::ExprKind::While(..)
                     | ast::ExprKind::Match(..) => {
                         let multi_line = rewrite_cond(self.context, expr, shape)
-                            .is_some_and(|cond| cond.contains('\n'));
+                            .is_some_and(|cond| cond.has_newline());
 
                         if multi_line {
                             None
@@ -548,7 +550,7 @@ impl<'a> Context<'a> {
                         .items
                         .last()
                         .and_then(|last_item| last_item.rewrite(self.context, self.nested_shape));
-                    let no_newline = rw.as_ref().is_some_and(|s| !s.contains('\n'));
+                    let no_newline = rw.as_ref().is_some_and(|s| !s.has_newline());
                     if no_newline {
                         list_items[self.items.len() - 1].item = rw.unknown_error();
                     } else {
@@ -574,7 +576,7 @@ impl<'a> Context<'a> {
                 if self.items.len() == 1
                     && self.one_line_width != 0
                     && !list_items[0].has_comment()
-                    && !list_items[0].inner_as_ref().contains('\n')
+                    && !list_items[0].inner_as_ref().has_newline()
                     && crate::lists::total_item_width(&list_items[0]) <= self.one_line_width
                 {
                     tactic = DefinitiveListTactic::Horizontal;
@@ -702,7 +704,7 @@ impl<'a> Context<'a> {
             // 2 = `()`
             let fits_one_line = items_str.len() + 2 <= shape.width;
             !self.context.use_block_indent()
-                || (self.context.inside_macro() && !items_str.contains('\n') && fits_one_line)
+                || (self.context.inside_macro() && !items_str.has_newline() && fits_one_line)
                 || (is_extendable && extend_width <= shape.width)
         };
         if force_single_line {

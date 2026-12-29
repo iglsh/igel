@@ -1,5 +1,7 @@
 use std::borrow::Cow;
 
+use memchr::{memchr, memchr_iter, memrchr};
+
 use crate::syntax::ast::{
     self, Attribute, MetaItem, MetaItemInner, MetaItemKind, Path, RestrictionKind, Visibility,
     VisibilityKind,
@@ -229,9 +231,21 @@ pub(crate) fn outer_attributes(attrs: &[ast::Attribute]) -> Vec<ast::Attribute> 
     filter_attributes(attrs, ast::AttrStyle::Outer)
 }
 
+/// Faster than `contains`, which prepares for any pattern.
+pub(crate) trait HasNewline {
+    fn has_newline(&self) -> bool;
+}
+
+impl HasNewline for str {
+    #[inline]
+    fn has_newline(&self) -> bool {
+        memchr(b'\n', self.as_bytes()).is_some()
+    }
+}
+
 #[inline]
 pub(crate) fn is_single_line(s: &str) -> bool {
-    !s.chars().any(|c| c == '\n')
+    memchr(b'\n', s.as_bytes()).is_none()
 }
 
 #[inline]
@@ -246,19 +260,21 @@ pub(crate) fn last_line_contains_single_line_comment(s: &str) -> bool {
 
 #[inline]
 pub(crate) fn is_attributes_extendable(attrs_str: &str) -> bool {
-    !attrs_str.contains('\n') && !last_line_contains_single_line_comment(attrs_str)
+    !attrs_str.has_newline() && !last_line_contains_single_line_comment(attrs_str)
 }
 
 /// The width of the first line in s.
 #[inline]
 pub(crate) fn first_line_width(s: &str) -> usize {
-    unicode_str_width(s.split('\n').next().unwrap_or(""))
+    let end = memchr(b'\n', s.as_bytes()).unwrap_or(s.len());
+    unicode_str_width(&s[..end])
 }
 
 /// The width of the last line in s.
 #[inline]
 pub(crate) fn last_line_width(s: &str, tab_spaces: usize) -> usize {
-    let last_line = s.rsplit('\n').next().unwrap_or("");
+    let start = memrchr(b'\n', s.as_bytes()).map_or(0, |newline| newline + 1);
+    let last_line = &s[start..];
     let (prefix_width, prefix_end) = get_prefix_space_width_and_end(last_line, tab_spaces);
     prefix_width + unicode_str_width(&last_line[prefix_end..])
 }
@@ -266,7 +282,7 @@ pub(crate) fn last_line_width(s: &str, tab_spaces: usize) -> usize {
 /// The total used width of the last line.
 #[inline]
 pub(crate) fn last_line_used_width(s: &str, offset: usize, tab_spaces: usize) -> usize {
-    if s.contains('\n') {
+    if s.has_newline() {
         last_line_width(s, tab_spaces)
     } else {
         offset + unicode_str_width(s)
@@ -375,8 +391,7 @@ pub(crate) fn stmt_expr(stmt: &ast::Stmt) -> Option<&ast::Expr> {
 }
 
 pub(crate) fn count_newlines(input: &str) -> usize {
-    // Using bytes to omit UTF-8 decoding
-    input.bytes().filter(|&b| b == b'\n').count()
+    memchr_iter(b'\n', input.as_bytes()).count()
 }
 
 pub(crate) fn mk_sp(lo: BytePos, hi: BytePos) -> Span {
@@ -402,12 +417,38 @@ pub(crate) fn wrap_str(
     }
 }
 
+/// Whether every line is short enough even with its comments, and with bytes for columns.
+fn fits_by_len(snippet: &str, max_width: usize, shape: Shape) -> bool {
+    let bytes = snippet.as_bytes();
+    let first_len = memchr(b'\n', bytes).unwrap_or(bytes.len());
+    // A comment on the first line can make another one the first.
+    if first_len > shape.width || memchr(b'/', &bytes[..first_len]).is_some() {
+        return false;
+    }
+    if first_len == bytes.len() {
+        return true;
+    }
+    let max_len = max_width.min(shape.used_width() + shape.width);
+    let mut start = first_len + 1;
+    for end in memchr_iter(b'\n', &bytes[start..]).chain([bytes.len() - start]) {
+        let end = first_len + 1 + end;
+        if end - start > max_len {
+            return false;
+        }
+        start = end + 1;
+    }
+    memchr(b'\t', bytes).is_none()
+}
+
 pub(crate) fn filtered_str_fits(
     snippet: &str,
     max_width: usize,
     tab_spaces: usize,
     shape: Shape,
 ) -> bool {
+    if fits_by_len(snippet, max_width, shape) {
+        return true;
+    }
     let snippet = &filter_normal_code(snippet);
     if !snippet.is_empty() {
         // First line must fits with `shape.width`.
@@ -490,7 +531,7 @@ pub(crate) fn is_block_expr(context: &RewriteContext<'_>, expr: &ast::Expr, repr
         | ast::ExprKind::Loop(..)
         | ast::ExprKind::ForLoop { .. }
         | ast::ExprKind::TryBlock(..)
-        | ast::ExprKind::Match(..) => repr.contains('\n'),
+        | ast::ExprKind::Match(..) => repr.has_newline(),
         ast::ExprKind::Paren(ref expr)
         | ast::ExprKind::Binary(_, _, ref expr)
         | ast::ExprKind::Index(_, ref expr, _)
@@ -502,7 +543,7 @@ pub(crate) fn is_block_expr(context: &RewriteContext<'_>, expr: &ast::Expr, repr
         ast::ExprKind::Closure(ref closure) => is_block_expr(context, &closure.body, repr),
         // This can only be a string lit
         ast::ExprKind::Lit(_) => {
-            repr.contains('\n') && trimmed_last_line_width(repr) <= context.config.tab_spaces()
+            repr.has_newline() && trimmed_last_line_width(repr) <= context.config.tab_spaces()
         }
         ast::ExprKind::AddrOf(..)
         | ast::ExprKind::Assign(..)
@@ -691,8 +732,19 @@ fn get_prefix_space_width_and_end(s: &str, tab_spaces: usize) -> (usize, usize) 
     (width, s.len())
 }
 
+/// Looks at all of each piece, which the compiler can do with vectors.
+pub(crate) fn is_printable_ascii(s: &str) -> bool {
+    let is_printable = |bytes: &[u8]| {
+        bytes
+            .iter()
+            .fold(true, |all, b| all & matches!(b, b' '..=b'~'))
+    };
+    let (chunks, rest) = s.as_bytes().as_chunks::<16>();
+    chunks.iter().all(|chunk| is_printable(chunk)) && is_printable(rest)
+}
+
 pub(crate) fn unicode_str_width(s: &str) -> usize {
-    if s.bytes().all(|b| matches!(b, b' '..=b'~')) {
+    if is_printable_ascii(s) {
         s.len()
     } else {
         s.width()

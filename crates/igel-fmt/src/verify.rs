@@ -8,15 +8,17 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::rc::Rc;
+use std::ops::Range;
+
+use memchr::memchr;
 
 use crate::config::{Config, FloatLiteralTrailingZero, HexLiteralCase, ImportGranularity};
+use crate::syntax::SyntaxError;
 use crate::syntax::ast::AttrStyle;
-use crate::syntax::lexer::{lex, lex_until_error};
 use crate::syntax::span::Span;
 use crate::syntax::stream::TokenBuf;
 use crate::syntax::symbol::Edition;
-use crate::syntax::token::TokenKind;
+use crate::syntax::token::{Token, TokenKind};
 
 #[derive(Debug, PartialEq)]
 pub(crate) enum Change {
@@ -49,43 +51,252 @@ struct Code<'a> {
     closing: Vec<usize>,
     /// Items that are sorted, each as one text.
     sorted: Vec<(String, u32)>,
-    comments: Vec<(u64, u32)>,
 }
 
-pub(crate) fn verify(before: &Rc<str>, after: &str, config: &Config) -> Result<(), Change> {
-    let edition = config.edition();
-    let a = lex(before.clone(), edition).map_err(|_| Change::Unreadable)?;
-    let (b, error) = lex_until_error(after.into(), edition);
-    let merges_imports = config.imports_granularity() != ImportGranularity::Preserve;
-    let a = Code::new(&a, merges_imports);
-    let b = Code::new(&b, merges_imports);
+/// Compares the tokens of the input with those of the output, which end where it is no Rust.
+pub(crate) fn verify(
+    a: &TokenBuf,
+    b: &TokenBuf,
+    error: Option<&SyntaxError>,
+    config: &Config,
+) -> Result<(), Change> {
     let rewrites_comments = config.wrap_comments()
         || config.normalize_comments()
         || config.normalize_doc_attributes()
         || config.format_code_in_doc_comments();
-    if config.reorder_impl_items() || config.condense_wildcard_suffixes() || rewrites_comments {
-        return same_words_in_any_order(&a, &b);
+    let ignores_order =
+        config.reorder_impl_items() || config.condense_wildcard_suffixes() || rewrites_comments;
+    if error.is_none() && !ignores_order && is_same_in_parts(a, b, config) {
+        return Ok(());
     }
-    Comparison {
-        a: &a,
-        b: &b,
-        config,
-        in_a: HashMap::new(),
-        in_b: HashMap::new(),
+    let merges_imports = config.imports_granularity() != ImportGranularity::Preserve;
+    let a_code = Code::new(a, &(0..a.tokens.len()), merges_imports);
+    let b_code = Code::new(b, &(0..b.tokens.len()), merges_imports);
+    if ignores_order {
+        return same_words_in_any_order(&a_code, &b_code);
     }
-    .run()?;
+    compare(&a_code, &b_code, config)?;
     if error.is_some() {
         return Err(Change::Unreadable);
     }
-    if let Some(at) = differences(&a.sorted, &b.sorted).first() {
+    if let Some(at) = differences(&a_code.sorted, &b_code.sorted).first() {
         return Err(Change::Code(*at));
     }
-    let lost = differences(&a.comments, &b.comments);
+    let lost = differences(&sorted_comments(a), &sorted_comments(b));
     if lost.is_empty() {
         Ok(())
     } else {
         Err(Change::Comments(lost))
     }
+}
+
+fn compare(a: &Code<'_>, b: &Code<'_>, config: &Config) -> Result<(), Change> {
+    Comparison {
+        a,
+        b,
+        config,
+        in_a: HashMap::new(),
+        in_b: HashMap::new(),
+    }
+    .run()
+}
+
+/// Whether all that differs are pieces for which the slow comparison finds no change. It can also
+/// miss that nothing changed.
+fn is_same_in_parts(a: &TokenBuf, b: &TokenBuf, config: &Config) -> bool {
+    let mut parts = Vec::new();
+    different_parts(a, b, (0..a.tokens.len(), 0..b.tokens.len()), &mut parts);
+    let merges_imports = config.imports_granularity() != ImportGranularity::Preserve;
+    let is_same = |(in_a, in_b): &(Range<usize>, Range<usize>)| {
+        // What may be dropped or added can depend on what follows.
+        let a = Code::new(a, &with_next(a, in_a), merges_imports);
+        let b = Code::new(b, &with_next(b, in_b), merges_imports);
+        compare(&a, &b, config).is_ok() && differences(&a.sorted, &b.sorted).is_empty()
+    };
+    parts.iter().all(is_same)
+        && (has_same_comments(a, b)
+            || differences(&sorted_comments(a), &sorted_comments(b)).is_empty())
+}
+
+fn with_next(tokens: &TokenBuf, range: &Range<usize>) -> Range<usize> {
+    range.start..(range.end + 1).min(tokens.tokens.len())
+}
+
+fn has_same_comments(a: &TokenBuf, b: &TokenBuf) -> bool {
+    let mut in_b = comments(b);
+    comments(a).all(|(comment, _)| {
+        in_b.next()
+            .is_some_and(|(other, _)| is_same_comment(comment, other))
+    }) && in_b.next().is_none()
+}
+
+/// Finds the statements, items and the like in the ranges that differ, inside of others where
+/// only their bodies do.
+fn different_parts(
+    a: &TokenBuf,
+    b: &TokenBuf,
+    (in_a, in_b): (Range<usize>, Range<usize>),
+    parts: &mut Vec<(Range<usize>, Range<usize>)>,
+) {
+    let (mut i, mut j) = (in_a.start, in_b.start);
+    while i < in_a.end || j < in_b.end {
+        let a_end = part_end(a, i, in_a.end);
+        let b_end = part_end(b, j, in_b.end);
+        if is_same_in_order(a, i..a_end, b, j..b_end) {
+            (i, j) = (a_end, b_end);
+            continue;
+        }
+        if let (Some(a_open), Some(b_open)) = (body_start(a, i, a_end), body_start(b, j, b_end))
+            && is_same_in_order(a, i..a_open, b, j..b_open)
+        {
+            let bodies = (a_open + 1..a_end - 1, b_open + 1..b_end - 1);
+            different_parts(a, b, bodies, parts);
+            (i, j) = (a_end, b_end);
+            continue;
+        }
+        let start = (i, j);
+        (i, j) = next_same_part(a, a_end..in_a.end, b, b_end..in_b.end);
+        parts.push((start.0..i, start.1..j));
+    }
+}
+
+/// Where a statement, item, match arm or the like ends, or a part of one after `}`.
+fn part_end(tokens: &TokenBuf, start: usize, end: usize) -> usize {
+    let mut i = start;
+    while i < end {
+        let kind = tokens.tokens[i].kind;
+        let close = tokens.closing[i] as usize;
+        i = if close > i { close + 1 } else { i + 1 };
+        if matches!(
+            kind,
+            TokenKind::Semi | TokenKind::Comma | TokenKind::OpenBrace
+        ) {
+            break;
+        }
+    }
+    i.min(end)
+}
+
+/// The `{` of the braces a part ends with.
+fn body_start(tokens: &TokenBuf, start: usize, end: usize) -> Option<usize> {
+    let mut i = start;
+    while i < end {
+        let close = tokens.closing[i] as usize;
+        if close + 1 == end && tokens.tokens[i].kind == TokenKind::OpenBrace {
+            return Some(i);
+        }
+        i = if close > i { close + 1 } else { i + 1 };
+    }
+    None
+}
+
+/// The nearest parts that are the same, or the ends.
+fn next_same_part(
+    a: &TokenBuf,
+    in_a: Range<usize>,
+    b: &TokenBuf,
+    in_b: Range<usize>,
+) -> (usize, usize) {
+    const MAX_PARTS: usize = 8;
+    let starts = |tokens: &TokenBuf, range: &Range<usize>| {
+        let next = |start: &usize| Some(part_end(tokens, *start, range.end));
+        std::iter::successors(Some(range.start), next)
+            .take_while(|start| *start < range.end)
+            .take(MAX_PARTS)
+            .collect::<Vec<_>>()
+    };
+    let (a_starts, b_starts) = (starts(a, &in_a), starts(b, &in_b));
+    for distance in 0..a_starts.len() + b_starts.len() {
+        for (x, i) in a_starts.iter().enumerate().take(distance + 1) {
+            let Some(j) = b_starts.get(distance - x) else {
+                continue;
+            };
+            let a_end = part_end(a, *i, in_a.end);
+            let b_end = part_end(b, *j, in_b.end);
+            if is_same_in_order(a, *i..a_end, b, *j..b_end) {
+                return (*i, *j);
+            }
+        }
+    }
+    (in_a.end, in_b.end)
+}
+
+/// A quick answer for the usual changes: only whitespace, and commas at the end of lists.
+fn is_same_in_order(a: &TokenBuf, in_a: Range<usize>, b: &TokenBuf, in_b: Range<usize>) -> bool {
+    let is_closed_by = |tokens: &TokenBuf, i: usize| {
+        let next = tokens.tokens.get(i + 1);
+        tokens.tokens[i].kind == TokenKind::Comma
+            && next.is_some_and(|next| next.kind.close_delim().is_some())
+    };
+    let is_same = |a_token: Token, b_token: Token| {
+        a_token.kind == b_token.kind
+            && match a_token.kind {
+                TokenKind::Literal(_) => a.text(a_token.span) == b.text(b_token.span),
+                TokenKind::DocComment(..) => {
+                    is_same_comment(a.text(a_token.span), b.text(b_token.span))
+                }
+                _ => true,
+            }
+    };
+    let (mut i, mut j) = (in_a.start, in_b.start);
+    loop {
+        if i < in_a.end && j < in_b.end && is_same(a.tokens[i], b.tokens[j]) {
+            i += 1;
+            j += 1;
+        } else if i < in_a.end && is_closed_by(a, i) {
+            i += 1;
+        } else if j < in_b.end && is_closed_by(b, j) {
+            j += 1;
+        } else {
+            return i == in_a.end && j == in_b.end;
+        }
+    }
+}
+
+fn is_same_comment(a: &str, b: &str) -> bool {
+    a == b || comment_content(a) == comment_content(b)
+}
+
+/// The contents of the comments, and where they are.
+fn sorted_comments(tokens: &TokenBuf) -> Vec<(u64, u32)> {
+    let mut contents: Vec<_> = comments(tokens)
+        .map(|(text, at)| (comment_content(text), at as u32))
+        .collect();
+    contents.sort_unstable();
+    contents
+}
+
+/// The comments between the tokens, and where they are.
+fn comments(tokens: &TokenBuf) -> impl Iterator<Item = (&str, usize)> {
+    let mut end = 0;
+    let gaps = tokens.tokens.iter().map(move |token| {
+        let start = end;
+        let is_last = token.kind == TokenKind::Eof;
+        let lo = if is_last {
+            tokens.src.len()
+        } else {
+            token.span.lo().to_usize().max(start)
+        };
+        end = token.span.hi().to_usize().max(start);
+        (start, lo)
+    });
+    gaps.filter(|(start, end)| end - start > 1)
+        .flat_map(|(start, end)| comments_between(&tokens.src[..end], start))
+}
+
+/// The comments from `start` to the end of `text`.
+fn comments_between(text: &str, mut start: usize) -> impl Iterator<Item = (&str, usize)> {
+    std::iter::from_fn(move || {
+        let at = start + memchr(b'/', &text.as_bytes()[start..])?;
+        let rest = &text[at..];
+        let len = if rest.starts_with("//") {
+            memchr(b'\n', rest.as_bytes()).unwrap_or(rest.len())
+        } else {
+            block_comment_len(rest)
+        };
+        start = at + len;
+        Some((&rest[..len], at))
+    })
 }
 
 /// Where those of `a` are that `b` has not, or not as often. Both are sorted.
@@ -139,33 +350,27 @@ fn hash(value: impl Hash) -> u64 {
 
 /// The content of a comment without what depends on its layout.
 fn comment_content(text: &str) -> u64 {
-    let mut hasher = DefaultHasher::new();
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
     for c in text.chars() {
         if !c.is_whitespace() && c != '*' && c != '/' {
-            c.hash(&mut hasher);
+            hash = (hash ^ u64::from(c)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+            hash ^= hash >> 32;
         }
     }
-    hasher.finish()
+    hash
 }
 
 impl<'a> Code<'a> {
-    fn new(tokens: &'a TokenBuf, merges_imports: bool) -> Code<'a> {
+    fn new(tokens: &'a TokenBuf, range: &Range<usize>, merges_imports: bool) -> Code<'a> {
         let mut code = Code {
-            words: Vec::with_capacity(tokens.tokens.len() * 5 / 4),
-            at: Vec::with_capacity(tokens.tokens.len() * 5 / 4),
+            words: Vec::with_capacity(range.len() * 3 / 2),
+            at: Vec::with_capacity(range.len() * 3 / 2),
             closing: Vec::new(),
             sorted: Vec::new(),
-            comments: Vec::new(),
         };
-        let mut end = 0;
-        for token in &tokens.tokens {
-            let lo = token.span.lo().to_usize().max(end);
-            code.add_comments(&tokens.src[..lo], end);
-            end = token.span.hi().to_usize().max(end);
+        for token in &tokens.tokens[range.clone()] {
             code.add_token(token.kind, tokens.text(token.span), token.span);
         }
-        code.add_comments(&tokens.src, end);
-        code.comments.sort_unstable();
 
         code.find_closing();
         code.take_sorted_items(tokens.edition);
@@ -225,22 +430,6 @@ impl<'a> Code<'a> {
         matches!(self.words[..], [.., ref before, Punct(b'.')] if *before != Punct(b'.'))
     }
 
-    /// The comments from `start` to the end of `text`.
-    fn add_comments(&mut self, text: &str, mut start: usize) {
-        while let Some(offset) = text[start..].find('/') {
-            start += offset;
-            let rest = &text[start..];
-            let len = if rest.starts_with("//") {
-                rest.find('\n').unwrap_or(rest.len())
-            } else {
-                block_comment_len(rest)
-            };
-            let content = comment_content(&rest[..len]);
-            self.comments.push((content, start as u32));
-            start += len;
-        }
-    }
-
     fn find_closing(&mut self) {
         self.closing = vec![0; self.words.len()];
         let mut open = Vec::new();
@@ -260,8 +449,9 @@ impl<'a> Code<'a> {
     /// Moves imports, `extern crate` and `mod name;` with their attributes to `sorted`, and takes
     /// `derive`s apart, which can be merged.
     fn take_sorted_items(&mut self, edition: Edition) {
-        let words = std::mem::take(&mut self.words);
-        let at = std::mem::take(&mut self.at);
+        let len = self.words.len();
+        let words = std::mem::replace(&mut self.words, Vec::with_capacity(len));
+        let at = std::mem::replace(&mut self.at, Vec::with_capacity(len));
         let mut i = 0;
         while i < words.len() {
             if let Some(end) = self.take_derive(&words, &at, i) {

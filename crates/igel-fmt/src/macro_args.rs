@@ -10,7 +10,7 @@ use crate::syntax::parser::Parser;
 use crate::syntax::span::DUMMY_SP;
 use crate::syntax::stream::TokenStream;
 use crate::syntax::symbol::{Ident, kw};
-use crate::syntax::token::{Delimiter, Token, TokenKind};
+use crate::syntax::token::{Token, TokenKind};
 
 fn try_parse<T>(parser: &mut Parser, parse: fn(&mut Parser) -> PResult<T>) -> Option<T> {
     let mut attempt = parser.clone();
@@ -73,7 +73,6 @@ fn check_keyword(context: &RewriteContext<'_>, parser: &mut Parser) -> Option<Ma
 pub(crate) fn parse_macro_args(
     context: &RewriteContext<'_>,
     tokens: TokenStream,
-    style: Delimiter,
     forced_bracket: bool,
 ) -> Option<ParsedMacroArgs> {
     let mut parser = Parser::of_stream(&tokens);
@@ -82,9 +81,6 @@ pub(crate) fn parse_macro_args(
         trailing_comma: false,
         args: Vec::new(),
     };
-    if style == Delimiter::Brace {
-        return Some(parsed);
-    }
     loop {
         let arg = check_keyword(context, &mut parser)
             .or_else(|| parse_macro_arg(context, &mut parser))?;

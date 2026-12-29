@@ -12,7 +12,9 @@ use crate::rewrite::{Rewrite, RewriteContext, RewriteError, RewriteErrorExt, Rew
 use crate::shape::Shape;
 use crate::source_map::SpanUtils;
 use crate::types::rewrite_bound_params;
-use crate::utils::{format_coro, last_line_width, left_most_sub_expr, outer_attributes, stmt_expr};
+use crate::utils::{
+    HasNewline, format_coro, last_line_width, left_most_sub_expr, outer_attributes, stmt_expr,
+};
 
 // This module is pretty messy because of the rules around closures and blocks:
 // FIXME - the below is probably no longer true in full.
@@ -129,7 +131,7 @@ fn needs_block(
         || block.stmts.len() > 1
         || has_attributes
         || block_contains_comment(context, block)
-        || prefix.contains('\n')
+        || prefix.has_newline()
         || label.is_some()
 }
 
@@ -218,7 +220,7 @@ fn rewrite_closure_expr(
         || context.config.force_multiline_blocks();
     expr.rewrite_result(context, shape)
         .and_then(|rw| {
-            if veto_multiline && rw.contains('\n') {
+            if veto_multiline && rw.has_newline() {
                 Err(RewriteError::Unknown)
             } else {
                 Ok(rw)
@@ -331,7 +333,7 @@ fn rewrite_closure_fn_decl(
     let mut prefix = format!("{binder}{const_}{immovable}{coro}{capture_str}|{list_str}|");
 
     if !ret_str.is_empty() {
-        if prefix.contains('\n') {
+        if prefix.has_newline() {
             prefix.push('\n');
             prefix.push_str(&param_offset.to_string(context.config));
         } else {
@@ -388,7 +390,7 @@ pub(crate) fn rewrite_last_closure(
             shape,
         )?;
         // If the closure goes multi line before its body, do not overflow the closure.
-        if prefix.contains('\n') {
+        if prefix.has_newline() {
             return Err(RewriteError::Unknown);
         }
 
@@ -404,9 +406,7 @@ pub(crate) fn rewrite_last_closure(
                             // closure.  However, if the closure has a return type, then we must
                             // keep the blocks.
                             match rewrite_closure_expr(body, &prefix, context, shape) {
-                                Ok(single_line_body_str)
-                                    if !single_line_body_str.contains('\n') =>
-                                {
+                                Ok(single_line_body_str) if !single_line_body_str.has_newline() => {
                                     single_line_body_str
                                 }
                                 _ => body_str,
@@ -421,7 +421,7 @@ pub(crate) fn rewrite_last_closure(
         // When overflowing the closure which consists of a single control flow expression,
         // force to use block if its condition uses multi line.
         let is_multi_lined_cond = rewrite_cond(context, body, body_shape)
-            .is_some_and(|cond| cond.contains('\n') || cond.len() > body_shape.width);
+            .is_some_and(|cond| cond.has_newline() || cond.len() > body_shape.width);
         if is_multi_lined_cond {
             return rewrite_closure_with_block(body, &prefix, context, body_shape);
         }
@@ -430,6 +430,11 @@ pub(crate) fn rewrite_last_closure(
         return expr.rewrite_result(context, shape);
     }
     Err(RewriteError::Unknown)
+}
+
+pub(crate) fn args_have_closure(args: &[Box<ast::Expr>]) -> bool {
+    args.iter()
+        .any(|arg| matches!(arg.kind, ast::ExprKind::Closure(..)))
 }
 
 /// Returns `true` if the given vector of arguments has more than one `ast::ExprKind::Closure`.

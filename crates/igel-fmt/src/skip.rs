@@ -19,6 +19,10 @@ pub(crate) struct SkipContext {
 }
 
 impl SkipContext {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.macros.is_empty() && self.attributes.is_empty()
+    }
+
     pub(crate) fn update_with_attrs(&mut self, attrs: &[ast::Attribute]) {
         self.macros.extend(get_skip_names("macros", attrs));
         self.attributes.extend(get_skip_names("attributes", attrs));
@@ -56,6 +60,10 @@ impl Extend<String> for SkipNameContext {
 }
 
 impl SkipNameContext {
+    fn is_empty(&self) -> bool {
+        matches!(self, Self::Values(values) if values.is_empty())
+    }
+
     pub(crate) fn update(&mut self, other: Self) {
         match (self, other) {
             // If we're already skipping everything, nothing more can be added
@@ -101,6 +109,13 @@ pub(crate) fn is_skip_attr(segments: &[ast::PathSegment]) -> bool {
 
 fn get_skip_names(kind: &str, attrs: &[ast::Attribute]) -> Vec<String> {
     let mut skip_names = vec![];
+    let is_candidate = |attr: &ast::Attribute| match &attr.kind {
+        ast::AttrKind::Normal(normal) => normal.path.segments.len() == 3,
+        _ => false,
+    };
+    if !attrs.iter().any(is_candidate) {
+        return skip_names;
+    }
     let path = format!("{RUSTFMT}::{SKIP}::{kind}");
     for attr in attrs {
         // crate::syntax::ast::Path is implemented partialEq

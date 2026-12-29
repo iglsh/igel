@@ -1,5 +1,8 @@
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+
+use memchr::memchr;
 
 use crate::syntax::ast;
 use crate::syntax::span::{BytePos, Span};
@@ -11,11 +14,13 @@ use crate::comment::{
     CodeCharKind, CommentCodeSlices, contains_comment, recover_comment_removed, rewrite_comment,
 };
 use crate::config::{BraceStyle, Config, StyleEdition};
+use crate::flat::lines::{indented, missing_indent};
 use crate::formatting::{FormatReport, Warning};
 use crate::items::{
     FnBraceStyle, FnSig, StaticParts, StructParts, format_impl, format_trait, format_trait_alias,
     is_mod_decl, is_use_item, rewrite_extern_crate, rewrite_type_alias,
 };
+use crate::layouts::{Key, Layout};
 use crate::macros::{MacroPosition, macro_style, rewrite_macro, rewrite_macro_def};
 use crate::rewrite::{Rewrite, RewriteContext};
 use crate::shape::{Indent, Shape};
@@ -24,9 +29,15 @@ use crate::source_map::{SnippetProvider, SpanUtils};
 use crate::spanned::Spanned;
 use crate::stmt::Stmt;
 use crate::utils::{
-    self, contains_skip, count_newlines, depr_skip_annotation, format_safety, inner_attributes,
-    last_line_width, mk_sp, ptr_vec_to_ref_vec, rewrite_ident, starts_with_newline,
+    self, HasNewline, contains_skip, count_newlines, depr_skip_annotation, format_safety,
+    inner_attributes, last_line_width, mk_sp, ptr_vec_to_ref_vec, rewrite_ident,
+    starts_with_newline,
 };
+
+// Kinds of layouts.
+const STMT: u8 = 0;
+const LAST_STMT: u8 = 1;
+const ITEM: u8 = 2;
 
 pub(crate) struct FmtVisitor<'a> {
     parent_context: Option<&'a RewriteContext<'a>>,
@@ -118,9 +129,7 @@ impl<'b, 'a: 'b> FmtVisitor<'a> {
                         get_span_without_attrs(stmt.as_ast_node()),
                     );
                 } else {
-                    let shape = self.shape();
-                    let rewrite = self.with_context(|ctx| stmt.rewrite(ctx, shape));
-                    self.push_rewrite(stmt.span(), rewrite)
+                    self.push_stmt(stmt);
                 }
             }
             ast::StmtKind::MacCall(ref mac_stmt) => {
@@ -136,6 +145,102 @@ impl<'b, 'a: 'b> FmtVisitor<'a> {
                 self.format_missing(stmt.span().hi());
             }
             ast::StmtKind::Empty => (),
+        }
+    }
+
+    fn push_stmt(&mut self, stmt: &Stmt<'_>) {
+        let span = stmt.span();
+        let snippet = self.snippet(span);
+        let kind = if stmt.is_last() { LAST_STMT } else { STMT };
+        let key = self.layout_key(snippet, kind);
+        match key.and_then(|key| self.report.layouts().get(&key)) {
+            Some(Layout::Same) => return self.push_known(span, snippet),
+            Some(Layout::Text(text)) => return self.push_known(span, &text),
+            None => {}
+        }
+        let shape = self.shape();
+        if let Some(key) = key
+            && memchr(b'\n', snippet.as_bytes()).is_some()
+            && let Some(missing) = self.missing_indent(stmt, span)
+        {
+            let text = match missing {
+                0 => Cow::Borrowed(snippet),
+                _ => Cow::Owned(indented(snippet, missing)),
+            };
+            #[cfg(debug_assertions)]
+            crate::flat::check_unchanged(&text, || {
+                self.with_context(|ctx| stmt.rewrite_result(ctx, shape))
+            });
+            let layout = match &text {
+                Cow::Borrowed(_) => Layout::Same,
+                Cow::Owned(text) => Layout::Text(text.as_str().into()),
+            };
+            self.report.layouts().insert(key, layout);
+            return self.push_known(span, &text);
+        }
+        let effects = self.report.effects();
+        let rewrite = self.with_context(|ctx| stmt.rewrite(ctx, shape));
+        if let Some(key) = key
+            && self.report.effects() == effects
+        {
+            let text = rewrite.as_deref().unwrap_or(snippet.trim());
+            if text == snippet {
+                self.report.layouts().insert(key, Layout::Same);
+            } else if self.parent_context.is_some() {
+                // The statements of a function itself are laid out once.
+                self.report.layouts().insert(key, Layout::Text(text.into()));
+            }
+        }
+        self.push_rewrite(span, rewrite);
+    }
+
+    fn missing_indent(&self, stmt: &Stmt<'_>, span: Span) -> Option<usize> {
+        let mut complicated = self.report.complicated();
+        let context = self.get_context();
+        missing_indent(
+            stmt.as_ast_node(),
+            span,
+            &context,
+            self.block_indent,
+            &mut complicated,
+        )
+    }
+
+    /// `None` where more than the text and its indentation decide.
+    fn layout_key(&self, snippet: &str, kind: u8) -> Option<Key> {
+        let is_plain = self.skip_context.is_empty() && !self.is_macro_def;
+        is_plain.then(|| Key::new(snippet, self.block_indent, kind))
+    }
+
+    fn push_known(&mut self, span: Span, text: &str) {
+        self.format_missing_with_indent(span.lo());
+        self.push_str(text);
+        self.last_pos = span.hi();
+    }
+
+    /// Lays out an item, unless it is known to stay as it is. `span` is with its attributes.
+    fn visit_unless_known(
+        &mut self,
+        attrs: &[ast::Attribute],
+        span: Span,
+        visit: impl FnOnce(&mut Self),
+    ) {
+        let snippet = self.snippet(span);
+        let key = self
+            .layout_key(snippet, ITEM)
+            .filter(|_| !contains_skip(attrs));
+        let Some(key) = key else {
+            return visit(self);
+        };
+        if self.report.layouts().get(&key).is_some() {
+            return self.push_known(span, snippet);
+        }
+        let effects = self.report.effects();
+        let start = self.buffer.len();
+        visit(self);
+        let is_same = self.last_pos == span.hi() && self.buffer[start..].ends_with(snippet);
+        if is_same && self.report.effects() == effects {
+            self.report.layouts().insert(key, Layout::Same);
         }
     }
 
@@ -231,7 +336,7 @@ impl<'b, 'a: 'b> FmtVisitor<'a> {
                     }
                     let span_in_between = mk_sp(last_hi, span.lo() + BytePos::from_usize(offset));
                     let snippet_in_between = self.snippet(span_in_between);
-                    let mut comment_on_same_line = !snippet_in_between.contains('\n');
+                    let mut comment_on_same_line = !snippet_in_between.has_newline();
 
                     let mut comment_shape =
                         Shape::indented(self.block_indent, config).comment(config);
@@ -294,7 +399,7 @@ impl<'b, 'a: 'b> FmtVisitor<'a> {
                     }
                 }
                 CodeCharKind::Normal if skip_normal(sub_slice) => {
-                    extra_newline = prev_ends_with_newline && sub_slice.contains('\n');
+                    extra_newline = prev_ends_with_newline && sub_slice.has_newline();
                     continue;
                 }
                 CodeCharKind::Normal => {
@@ -362,6 +467,10 @@ impl<'b, 'a: 'b> FmtVisitor<'a> {
     }
 
     pub(crate) fn visit_item(&mut self, item: &ast::Item) {
+        self.visit_unless_known(&item.attrs, item.span(), |this| this.visit_new_item(item));
+    }
+
+    fn visit_new_item(&mut self, item: &ast::Item) {
         // This is where we bail out if there is a skip attribute. This is only
         // complex in the module case. It is complex because the module could be
         // in a separate file and there might be attributes in both files, but
@@ -541,6 +650,10 @@ impl<'b, 'a: 'b> FmtVisitor<'a> {
     }
 
     pub(crate) fn visit_assoc_item(&mut self, ai: &ast::AssocItem) {
+        self.visit_unless_known(&ai.attrs, ai.span(), |this| this.visit_new_assoc_item(ai));
+    }
+
+    fn visit_new_assoc_item(&mut self, ai: &ast::AssocItem) {
         let skip_span = ai.span;
 
         if self.visit_attrs(&ai.attrs, ast::AttrStyle::Outer) {
@@ -661,6 +774,7 @@ impl<'b, 'a: 'b> FmtVisitor<'a> {
         // So here we need to take a minimum between the two.
         let lo = std::cmp::min(attrs_end + 1, first_line);
         self.push_rewrite_inner(item_span, None);
+        self.report.note_effect();
         let hi = self.line_number + 1;
         self.skipped_range.borrow_mut().push((lo, hi));
     }
@@ -679,7 +793,7 @@ impl<'b, 'a: 'b> FmtVisitor<'a> {
     ) -> FmtVisitor<'a> {
         FmtVisitor {
             parent_context: None,
-            buffer: String::with_capacity(snippet_provider.entire_snippet().len() * 2),
+            buffer: String::new(),
             last_pos: BytePos(0),
             block_indent: Indent::empty(),
             config,
@@ -744,20 +858,20 @@ impl<'b, 'a: 'b> FmtVisitor<'a> {
         self.visit_items_with_reordering(&ptr_vec_to_ref_vec(items));
     }
 
-    fn walk_stmts(&mut self, stmts: &[Stmt<'_>], include_current_empty_semi: bool) {
-        if stmts.is_empty() {
-            return;
-        }
-
-        // Extract leading `use ...;`.
-        let items: Vec<_> = stmts
-            .iter()
-            .take_while(|stmt| stmt.to_item().is_some_and(is_use_item))
-            .filter_map(|stmt| stmt.to_item())
-            .collect();
-
-        if items.is_empty() {
-            self.visit_stmt(&stmts[0], include_current_empty_semi);
+    fn walk_stmts(&mut self, mut stmts: &[Stmt<'_>], mut include_current_empty_semi: bool) {
+        while let Some(first) = stmts.first() {
+            // Extract leading `use ...;`.
+            let items: Vec<_> = stmts
+                .iter()
+                .map_while(|stmt| stmt.to_item().filter(|item| is_use_item(item)))
+                .collect();
+            if !items.is_empty() {
+                self.visit_items_with_reordering(&items);
+                stmts = &stmts[items.len()..];
+                include_current_empty_semi = false;
+                continue;
+            }
+            self.visit_stmt(first, include_current_empty_semi);
 
             // FIXME(calebcartwright 2021-01-03) - This exists strictly to maintain legacy
             // formatting where rustfmt would preserve redundant semicolons on Items in a
@@ -771,19 +885,11 @@ impl<'b, 'a: 'b> FmtVisitor<'a> {
             // should toss these as well, but doing so at this time would
             // break the Stability Guarantee
             // N.B. This could be updated to utilize the version gates.
-            let include_next_empty = if stmts.len() > 1 {
-                matches!(
-                    (&stmts[0].as_ast_node().kind, &stmts[1].as_ast_node().kind),
-                    (ast::StmtKind::Item(_), ast::StmtKind::Empty)
-                )
-            } else {
-                false
-            };
-
-            self.walk_stmts(&stmts[1..], include_next_empty);
-        } else {
-            self.visit_items_with_reordering(&items);
-            self.walk_stmts(&stmts[items.len()..], false);
+            include_current_empty_semi = matches!(first.as_ast_node().kind, ast::StmtKind::Item(_))
+                && stmts
+                    .get(1)
+                    .is_some_and(|next| matches!(next.as_ast_node().kind, ast::StmtKind::Empty));
+            stmts = &stmts[1..];
         }
     }
 

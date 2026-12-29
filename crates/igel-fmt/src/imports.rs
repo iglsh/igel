@@ -22,7 +22,7 @@ use crate::shape::Shape;
 use crate::sort::version_sort;
 use crate::source_map::SpanUtils;
 use crate::spanned::Spanned;
-use crate::utils::{is_same_visibility, mk_sp, rewrite_ident};
+use crate::utils::{HasNewline, is_same_visibility, mk_sp, rewrite_ident};
 use crate::visitor::FmtVisitor;
 
 /// Returns a name imported by a `use` declaration.
@@ -445,7 +445,7 @@ impl UseTree {
 
         let mut modsep = leading_modsep;
 
-        for p in &a.prefix.segments {
+        for p in a.prefix.segments.iter() {
             if let Some(use_segment) = UseSegment::from_path_segment(context, p, modsep) {
                 result.path.push(use_segment);
                 modsep = false;
@@ -1065,7 +1065,7 @@ fn rewrite_nested_use_tree(
 
     let list_str = write_list(&list_items, &fmt)?;
 
-    let result = if (list_str.contains('\n')
+    let result = if (list_str.has_newline()
         || list_str.len() > remaining_width
         || tactic == DefinitiveListTactic::Vertical)
         && context.config.imports_indent() == IndentStyle::Block

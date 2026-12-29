@@ -18,8 +18,8 @@ use crate::shape::Shape;
 use crate::source_map::SpanUtils;
 use crate::spanned::Spanned;
 use crate::utils::{
-    contains_skip, extra_offset, first_line_width, inner_attributes, last_line_extendable, mk_sp,
-    semicolon_for_expr, trimmed_last_line_width, unicode_str_width,
+    HasNewline, contains_skip, extra_offset, first_line_width, inner_attributes,
+    last_line_extendable, mk_sp, semicolon_for_expr, trimmed_last_line_width, unicode_str_width,
 };
 
 /// A simple wrapper type against `ast::Arm`. Used inside `write_list()`.
@@ -95,7 +95,7 @@ pub(crate) fn rewrite_match(
         ControlBraceStyle::AlwaysNextLine => alt_block_sep,
         _ if last_line_extendable(&cond_str) => " ",
         // 2 = ` {`
-        _ if cond_str.contains('\n') || cond_str.len() + 2 > cond_shape.width => alt_block_sep,
+        _ if cond_str.has_newline() || cond_str.len() + 2 > cond_shape.width => alt_block_sep,
         _ => " ",
     };
 
@@ -294,7 +294,7 @@ fn rewrite_match_arm(
 
     // Guard
     let block_like_pat = trimmed_last_line_width(&pats_str) <= context.config.tab_spaces();
-    let new_line_guard = pats_str.contains('\n') && !block_like_pat;
+    let new_line_guard = pats_str.has_newline() && !block_like_pat;
     let guard_str = rewrite_guard(
         context,
         &arm.guard,
@@ -303,14 +303,17 @@ fn rewrite_match_arm(
         new_line_guard,
     )?;
 
-    let lhs_str = combine_strs_with_missing_comments(
-        context,
-        &attrs_str,
-        &format!("{pipe_str}{pats_str}{guard_str}"),
-        missing_span,
-        shape,
-        false,
-    )?;
+    let mut lhs_str = [pipe_str, &pats_str, &guard_str].concat();
+    if !arm.attrs.is_empty() {
+        lhs_str = combine_strs_with_missing_comments(
+            context,
+            &attrs_str,
+            &lhs_str,
+            missing_span,
+            shape,
+            false,
+        )?;
+    }
 
     let arrow_span = mk_sp(
         arm.pat.span.hi(),
@@ -321,7 +324,7 @@ fn rewrite_match_arm(
         arm.body.as_ref().unknown_error()?,
         &lhs_str,
         shape,
-        guard_str.contains('\n'),
+        guard_str.has_newline(),
         arrow_span,
         is_last,
     )
@@ -376,7 +379,7 @@ fn flatten_arm_body<'a>(
             } else {
                 let cond_becomes_multi_line = opt_shape
                     .and_then(|shape| rewrite_cond(context, expr, shape))
-                    .is_some_and(|cond| cond.contains('\n'));
+                    .is_some_and(|cond| cond.has_newline());
                 if cond_becomes_multi_line {
                     (false, body)
                 } else {
@@ -420,7 +423,7 @@ pub(crate) fn rewrite_match_body(
             _ => " ",
         };
 
-        Ok(format!("{} =>{}{}{}", pats_str, block_sep, body_str, comma))
+        Ok([pats_str, " =>", block_sep, body_str, comma].concat())
     };
 
     let next_line_indent = if !is_block || is_empty_block {
@@ -430,7 +433,7 @@ pub(crate) fn rewrite_match_body(
     };
 
     let forbid_same_line =
-        (has_guard && pats_str.contains('\n') && !is_empty_block) || !body.attrs.is_empty();
+        (has_guard && pats_str.has_newline() && !is_empty_block) || !body.attrs.is_empty();
 
     // Look for comments between `=>` and the start of the body.
     let arrow_comment = {
@@ -526,7 +529,7 @@ pub(crate) fn rewrite_match_body(
         match rewrite {
             Ok(ref body_str)
                 if is_block
-                    || (!body_str.contains('\n')
+                    || (!body_str.has_newline()
                         && unicode_str_width(body_str) <= body_shape.width) =>
             {
                 return combine_orig_body(body_str);
@@ -553,7 +556,7 @@ pub(crate) fn rewrite_match_body(
         (Ok(ref orig_str), _) if extend && first_line_width(orig_str) <= orig_budget => {
             combine_orig_body(orig_str)
         }
-        (Ok(ref orig_str), Ok(ref next_line_str)) if orig_str.contains('\n') => {
+        (Ok(ref orig_str), Ok(ref next_line_str)) if orig_str.has_newline() => {
             combine_next_line_body(next_line_str)
         }
         (Err(_), Ok(ref next_line_str)) => combine_next_line_body(next_line_str),
@@ -584,7 +587,7 @@ fn rewrite_guard(
         if !multiline_pattern
             && let Some(cond_shape) = cond_shape
             && let Ok(cond_str) = guard.cond.rewrite_result(context, cond_shape)
-            && (!cond_str.contains('\n') || pattern_width <= context.config.tab_spaces())
+            && (!cond_str.has_newline() || pattern_width <= context.config.tab_spaces())
         {
             return Ok(format!(" if {cond_str}"));
         }
@@ -618,7 +621,7 @@ fn nop_block_collapse(block_str: RewriteResult, budget: usize) -> RewriteResult 
     })
 }
 
-fn can_flatten_block_around_this(body: &ast::Expr) -> bool {
+pub(crate) fn can_flatten_block_around_this(body: &ast::Expr) -> bool {
     match body.kind {
         // We do not allow `if` to stay on the same line, since we could easily mistake
         // `pat => if cond { ... }` and `pat if cond => { ... }`.

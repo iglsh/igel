@@ -25,6 +25,7 @@ use crate::comment::{
 use crate::config::StyleEdition;
 use crate::config::*;
 use crate::expr::{RhsAssignKind, rewrite_array, rewrite_assign_rhs};
+use crate::flat::{or_lay_out, unchanged_macro};
 use crate::header::{HeaderPart, format_header};
 use crate::lists::{ListFormatting, itemize_list, write_list};
 use crate::macro_args::{ParsedMacroArgs, parse_expr, parse_lazy_static, parse_macro_args};
@@ -36,8 +37,8 @@ use crate::shape::{Indent, Shape};
 use crate::source_map::SpanUtils;
 use crate::spanned::Spanned;
 use crate::utils::{
-    filtered_str_fits, indent_next_line, is_empty_line, mk_sp, remove_trailing_white_spaces,
-    rewrite_ident, trim_left_preserve_layout,
+    HasNewline, filtered_str_fits, indent_next_line, is_empty_line, mk_sp,
+    remove_trailing_white_spaces, rewrite_ident, trim_left_preserve_layout,
 };
 use crate::visitor::FmtVisitor;
 
@@ -99,6 +100,17 @@ impl Rewrite for MacroArg {
     }
 }
 
+/// The arguments of a macro call, or `None` if they are no code of a known kind.
+pub(crate) fn parse_args_of(
+    context: &RewriteContext<'_>,
+    mac: &ast::MacCall,
+) -> Option<ParsedMacroArgs> {
+    let is_forced_bracket = FORCED_BRACKET_MACROS
+        .iter()
+        .any(|name| name.strip_suffix('!') == Some(context.snippet(mac.path.span)));
+    parse_macro_args(context, mac.args.tokens.clone(), is_forced_bracket)
+}
+
 /// Rewrite macro name without using pretty-printer if possible.
 fn rewrite_macro_name(context: &RewriteContext<'_>, path: &ast::Path) -> String {
     if path.segments.len() == 1 {
@@ -120,6 +132,7 @@ fn return_macro_parse_failure_fallback(
 ) -> RewriteResult {
     // Mark this as a failure however we format it
     context.macro_rewrite_failure.replace(true);
+    context.report.note_effect();
 
     // Heuristically determine whether the last line of the macro uses "Block" style
     // rather than using "Visual" style, or another indentation style.
@@ -139,6 +152,7 @@ fn return_macro_parse_failure_fallback(
             .macro_error(MacroErrorKind::Unknown, span);
     }
 
+    context.report.note_effect();
     context.skipped_range.borrow_mut().push((
         context.snippet_provider.line_of_byte_pos(span.lo()),
         context.snippet_provider.line_of_byte_pos(span.hi()),
@@ -158,6 +172,19 @@ pub(crate) fn rewrite_macro(
     shape: Shape,
     position: MacroPosition,
 ) -> RewriteResult {
+    let unchanged = match position {
+        MacroPosition::Item => None,
+        _ => unchanged_macro(mac, context, shape),
+    };
+    or_lay_out(unchanged, || lay_out_macro(mac, context, shape, position))
+}
+
+fn lay_out_macro(
+    mac: &ast::MacCall,
+    context: &RewriteContext<'_>,
+    shape: Shape,
+    position: MacroPosition,
+) -> RewriteResult {
     let should_skip = context
         .skip_context
         .macros
@@ -172,6 +199,7 @@ pub(crate) fn rewrite_macro(
         match result {
             Err(..) => {
                 context.macro_rewrite_failure.replace(true);
+                context.report.note_effect();
                 Err(RewriteError::MacroFailure {
                     kind: MacroErrorKind::Unknown,
                     span: mac.span(),
@@ -179,6 +207,7 @@ pub(crate) fn rewrite_macro(
             }
             Ok(Err(e)) => {
                 context.macro_rewrite_failure.replace(true);
+                context.report.note_effect();
                 Err(e)
             }
             Ok(rw) => rw,
@@ -246,12 +275,19 @@ fn rewrite_macro_inner(
         "expect `context.inside_macro() == true`"
     );
 
-    let ParsedMacroArgs {
-        args: arg_vec,
-        vec_with_semi,
-        trailing_comma,
-    } = match parse_macro_args(context, ts, style, is_forced_bracket) {
-        Some(args) => args,
+    let parsed = if style == Delimiter::Brace {
+        None
+    } else {
+        context.report.macro_args(context, mac)
+    };
+    let (arg_vec, vec_with_semi, trailing_comma) = match &parsed {
+        // What is in braces stays as it is.
+        _ if style == Delimiter::Brace => (&[][..], false, false),
+        Some(parsed) => (
+            &parsed.args[..],
+            parsed.vec_with_semi,
+            parsed.trailing_comma,
+        ),
         None => {
             return return_macro_parse_failure_fallback(
                 context,
@@ -265,7 +301,7 @@ fn rewrite_macro_inner(
     if !arg_vec.is_empty() && arg_vec.iter().all(MacroArg::is_item) {
         return rewrite_macro_with_items(
             context,
-            &arg_vec,
+            arg_vec,
             &macro_name,
             shape,
             style,
@@ -354,7 +390,7 @@ fn rewrite_macro_inner(
 fn handle_vec_semi(
     context: &RewriteContext<'_>,
     shape: Shape,
-    arg_vec: Vec<MacroArg>,
+    arg_vec: &[MacroArg],
     macro_name: String,
     delim_token: Delimiter,
     span: Span,
@@ -372,8 +408,8 @@ fn handle_vec_semi(
     let nested_shape = mac_shape.block_indent(context.config.tab_spaces());
     let lhs = arg_vec[0].rewrite_result(context, nested_shape)?;
     let rhs = arg_vec[1].rewrite_result(context, nested_shape)?;
-    if !lhs.contains('\n')
-        && !rhs.contains('\n')
+    if !lhs.has_newline()
+        && !rhs.has_newline()
         && lhs.len() + rhs.len() + total_overhead <= shape.width
     {
         // macro_name(lhs; rhs) or macro_name[lhs; rhs]
@@ -1150,7 +1186,12 @@ pub(crate) fn convert_try_mac(mac: &ast::MacCall) -> Option<ast::Expr> {
 }
 
 pub(crate) fn macro_style(mac: &ast::MacCall, context: &RewriteContext<'_>) -> Delimiter {
-    let snippet = context.snippet(mac.span());
+    // Up to the first delimiter, as the arguments can be long.
+    let up_to_args = mk_sp(mac.span().lo(), mac.args.dspan.open.hi());
+    let snippet = match mac.args.dspan.open.is_empty() {
+        true => context.snippet(mac.span()),
+        false => context.snippet(up_to_args),
+    };
     let paren_pos = snippet.find_uncommented("(").unwrap_or(usize::MAX);
     let bracket_pos = snippet.find_uncommented("[").unwrap_or(usize::MAX);
     let brace_pos = snippet.find_uncommented("{").unwrap_or(usize::MAX);

@@ -3,10 +3,12 @@
 
 Times `IGL fmt` against rustfmt on every Rust file below each PATH that rustfmt accepts, on
 copies: the best and the median of several alternating runs, and the CPU time they take.
+
+The modules a file declares are empty in its copy, as rustfmt gives up on a file without them.
 """
 import os
+import re
 import resource
-import shutil
 import statistics
 import subprocess
 import sys
@@ -16,6 +18,7 @@ from pathlib import Path
 
 RUNS = int(os.environ.get("RUNS", 5))
 EDITION = "2024"
+MODULE = re.compile(rb"^([ \t]*(?:pub(?:\([^)]*\))? +)?mod +\w+);", re.M)
 
 
 def run(command):
@@ -41,12 +44,12 @@ def main():
             for i, file in enumerate(file for file in found if file.is_file()):
                 target = Path(work, str(i), "f.rs")
                 target.parent.mkdir()
-                shutil.copyfile(file, target)
+                target.write_bytes(MODULE.sub(rb"\1 {}", file.read_bytes()))
                 files[str(target)] = target.read_bytes()
             errors = subprocess.run(rustfmt + ["--check", *files], capture_output=True).stderr
-            for line in errors.decode().splitlines():
-                for path in [part for part in line.replace(":", " ").split() if part.startswith("/")]:
-                    files.pop(path.replace("/private/var", "/var"), None)
+            # They name the file, or one next to it that is missing.
+            for i in set(re.findall(re.escape(work) + r"/(\d+)/", errors.decode())):
+                files.pop(str(Path(work, i, "f.rs")), None)
             lines = sum(text.count(b"\n") for text in files.values())
             print(f"{name}: {len(files)} files, {lines:,} lines", flush=True)
             for mode in "check", "write":

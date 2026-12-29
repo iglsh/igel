@@ -3,6 +3,8 @@
 use std::cmp;
 use std::iter::Peekable;
 
+use memchr::memchr;
+
 use crate::syntax::span::{BytePos, Span};
 
 use crate::comment::{FindUncommented, find_comment_end, rewrite_comment};
@@ -12,7 +14,7 @@ use crate::rewrite::{ExceedsMaxWidthError, RewriteContext, RewriteError, Rewrite
 use crate::shape::{Indent, Shape};
 use crate::source_map::SnippetProvider;
 use crate::utils::{
-    count_newlines, first_line_width, last_line_width, mk_sp, starts_with_newline,
+    HasNewline, count_newlines, first_line_width, last_line_width, mk_sp, starts_with_newline,
     unicode_str_width,
 };
 
@@ -147,15 +149,15 @@ impl ListItem {
     }
 
     pub(crate) fn is_different_group(&self) -> bool {
-        self.inner_as_ref().contains('\n')
+        self.inner_as_ref().has_newline()
             || self.pre_comment.is_some()
-            || self.post_comment.as_ref().is_some_and(|s| s.contains('\n'))
+            || self.post_comment.as_ref().is_some_and(|s| s.has_newline())
     }
 
     pub(crate) fn is_multiline(&self) -> bool {
-        self.inner_as_ref().contains('\n')
-            || self.pre_comment.as_ref().is_some_and(|s| s.contains('\n'))
-            || self.post_comment.as_ref().is_some_and(|s| s.contains('\n'))
+        self.inner_as_ref().has_newline()
+            || self.pre_comment.as_ref().is_some_and(|s| s.has_newline())
+            || self.post_comment.as_ref().is_some_and(|s| s.has_newline())
     }
 
     pub(crate) fn has_single_line_comment(&self) -> bool {
@@ -287,15 +289,15 @@ where
 
         // Item string may be multi-line. Its length (used for block comment alignment)
         // should be only the length of the last line.
-        let item_last_line = if item.is_multiline() {
-            inner_item.lines().last().unwrap_or("")
-        } else {
-            inner_item.as_ref()
+        let item_last_line_width = || {
+            let last_line = inner_item.lines().next_back().unwrap_or("");
+            let width = unicode_str_width(last_line) + item_sep_len;
+            if last_line.starts_with(&**indent_str) {
+                width - unicode_str_width(indent_str)
+            } else {
+                width
+            }
         };
-        let mut item_last_line_width = unicode_str_width(item_last_line) + item_sep_len;
-        if item_last_line.starts_with(&**indent_str) {
-            item_last_line_width -= unicode_str_width(indent_str);
-        }
 
         if !item.is_substantial() {
             continue;
@@ -422,7 +424,7 @@ where
                 + first_line_width(comment.trim());
 
             let rewrite_post_comment = |item_max_width: &mut Option<usize>| {
-                if item_max_width.is_none() && !last && !inner_item.contains('\n') {
+                if item_max_width.is_none() && !last && !inner_item.has_newline() {
                     *item_max_width = Some(max_width_of_item_with_post_comment(
                         &cloned_items,
                         i,
@@ -436,7 +438,7 @@ where
                     max_width + 2
                 } else {
                     // 1 = space between item and comment.
-                    item_last_line_width + 1
+                    item_last_line_width() + 1
                 };
                 let width = formatting.shape.width.checked_sub(overhead).unwrap_or(1);
                 let offset = formatting.shape.indent + overhead;
@@ -447,7 +449,7 @@ where
                 } else if starts_with_newline(comment) {
                     false
                 } else {
-                    comment.trim().contains('\n') || unicode_str_width(comment.trim()) > width
+                    comment.trim().has_newline() || unicode_str_width(comment.trim()) > width
                 };
 
                 rewrite_comment(
@@ -493,7 +495,7 @@ where
                 result.push('\n');
                 result.push_str(indent_str);
             }
-            if formatted_comment.contains('\n') {
+            if formatted_comment.has_newline() {
                 item_max_width = None;
             }
             result.push_str(&formatted_comment);
@@ -511,7 +513,7 @@ where
         }
 
         prev_item_had_post_comment = item.post_comment.is_some();
-        prev_item_is_nested_import = inner_item.contains("::");
+        prev_item_is_nested_import = formatting.nested && inner_item.contains("::");
     }
 
     Ok(result)
@@ -571,6 +573,9 @@ where
 }
 
 pub(crate) fn extract_pre_comment(pre_snippet: &str) -> (Option<String>, ListItemCommentStyle) {
+    if memchr(b'/', pre_snippet.as_bytes()).is_none() {
+        return (None, ListItemCommentStyle::None);
+    }
     let trimmed_pre_snippet = pre_snippet.trim();
     // Both start and end are checked to support keeping a block comment inline with
     // the item, even if there are preceding line comments, while still supporting
@@ -584,7 +589,7 @@ pub(crate) fn extract_pre_comment(pre_snippet: &str) -> (Option<String>, ListIte
     let starts_with_single_line_comment = trimmed_pre_snippet.starts_with("//");
     if ends_with_block_comment {
         let comment_end = pre_snippet.rfind('/').unwrap();
-        if pre_snippet[comment_end..].contains('\n') {
+        if pre_snippet[comment_end..].has_newline() {
             (
                 Some(trimmed_pre_snippet.to_owned()),
                 ListItemCommentStyle::DifferentLine,
@@ -611,6 +616,7 @@ pub(crate) fn extract_post_comment(
     separator: &str,
     is_last: bool,
 ) -> Option<String> {
+    memchr(b'/', &post_snippet.as_bytes()[..comment_end])?;
     let white_space: &[_] = &[' ', '\t'];
 
     // Cleanup post-comment: strip separators and whitespace.
@@ -636,7 +642,7 @@ pub(crate) fn extract_post_comment(
     }
     // not comment or over two lines
     else if post_snippet.ends_with(separator)
-        && (!post_snippet.trim().starts_with("//") || post_snippet.trim().contains('\n'))
+        && (!post_snippet.trim().starts_with("//") || post_snippet.trim().has_newline())
     {
         post_snippet[..(post_snippet.len() - 1)].trim_matches(white_space)
     } else {
@@ -666,7 +672,8 @@ pub(crate) fn get_comment_end(
             .unwrap_or(post_snippet.len());
     }
 
-    let mut block_open_index = post_snippet.find("/*");
+    let mut block_open_index =
+        memchr(b'/', post_snippet.as_bytes()).and_then(|_| post_snippet.find("/*"));
     // check if it really is a block comment (and not `//*` or a nested comment)
     if let Some(i) = block_open_index {
         match post_snippet.find('/') {
@@ -675,7 +682,7 @@ pub(crate) fn get_comment_end(
             _ => (),
         }
     }
-    let newline_index = post_snippet.find('\n');
+    let newline_index = memchr(b'\n', post_snippet.as_bytes());
     if let Some(separator_index) = post_snippet.find_uncommented(separator) {
         match (block_open_index, newline_index) {
             // Separator before comment, with the next item on same line.

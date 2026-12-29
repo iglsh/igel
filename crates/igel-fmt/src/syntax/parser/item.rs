@@ -889,9 +889,9 @@ impl Parser {
         } else {
             let span = lo.shrink_to_lo();
             let segments = if self.check(TokenKind::PathSep) {
-                vec![PathSegment::path_root(span)]
+                Segments::One(PathSegment::path_root(span))
             } else {
-                Vec::new()
+                Segments::new()
             };
             Path { segments, span }
         };

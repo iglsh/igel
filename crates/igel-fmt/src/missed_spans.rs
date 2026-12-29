@@ -106,7 +106,8 @@ impl<'a> FmtVisitor<'a> {
     }
 
     fn push_vertical_spaces(&mut self, mut newline_count: usize) {
-        let offset = self.buffer.chars().rev().take_while(|c| *c == '\n').count();
+        let end = self.buffer.bytes().rev();
+        let offset = end.take_while(|b| *b == b'\n').count();
         let newline_upper_bound = self.config.blank_lines_upper_bound() + 1;
         let newline_lower_bound = self.config.blank_lines_lower_bound() + 1;
 
@@ -124,8 +125,8 @@ impl<'a> FmtVisitor<'a> {
             }
         }
 
-        let blank_lines = "\n".repeat(newline_count);
-        self.push_str(&blank_lines);
+        self.line_number += newline_count;
+        self.buffer.extend(std::iter::repeat_n('\n', newline_count));
     }
 
     fn write_snippet<F>(&mut self, span: Span, process_last_snippet: F)

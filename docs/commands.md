@@ -94,6 +94,14 @@ The output differs from rustfmt's in a few places:
 - Where rustfmt would change its own output when run again, `igl fmt` repeats the layout until it is stable.
 - A file with `\r\n` line endings keeps them.
 
+Files are formatted in parallel. CPU time on one thread, and the time to wait on all cores, for writing the formatted files with rustfmt 1.9 and with `igl fmt` on a laptop that was busy with other work (`crates/igel-fmt/tools/bench.py`):
+
+| Code | rustfmt, CPU | `igl fmt`, CPU | rustfmt, wait | `igl fmt`, wait |
+| :--- | ---: | ---: | ---: | ---: |
+| rustc's `compiler/`, 960,000 lines, formatted already | 8.1 s | 1.5 s | 8.4 s | 0.36 s |
+| The same with other options before, so that most files change | 7.8 s | 2.6 s | 8.0 s | 0.66 s |
+| Igel's `crates/`, 103,000 lines | 1.12 s | 0.16 s | 1.14 s | 0.04 s |
+
 ## Interactive Terminal Pager
 
 When viewing long text output — such as `igl help`, `igl search`, or `igl config list` — Igel launches an interactive, zero-dependency terminal pager:
