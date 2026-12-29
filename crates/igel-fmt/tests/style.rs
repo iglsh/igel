@@ -48,7 +48,10 @@ fn line_endings_and_byte_order_mark_stay() {
     );
     assert_eq!(format("fn f(){}\nfn g(){}"), "fn f() {}\nfn g() {}\n");
     assert_eq!(format("\u{feff}fn f() {}\r\n"), "\u{feff}fn f() {}\r\n");
-    assert_eq!(format(""), "\n");
+    // Nothing to go by: those of the system, as rustfmt does.
+    let native = if cfg!(windows) { "\r\n" } else { "\n" };
+    assert_eq!(format(""), native);
+    assert_eq!(format("fn f(){}"), format!("fn f() {{}}{native}"));
 }
 
 #[test]
@@ -59,18 +62,18 @@ fn stable_options() {
         format_text(text, &config).unwrap().text
     };
     assert_eq!(
-        format("hard_tabs = true", "fn f(){let x=1;}"),
+        format("hard_tabs = true", "fn f(){let x=1;}\n"),
         "fn f() {\n\tlet x = 1;\n}\n"
     );
     assert_eq!(
         format(
             "tab_spaces = 2\nmax_width = 30",
-            "fn f(){call(argument_one,argument_two);}"
+            "fn f(){call(argument_one,argument_two);}\n"
         ),
         "fn f() {\n  call(\n    argument_one,\n    argument_two,\n  );\n}\n"
     );
     assert_eq!(
-        format("reorder_imports = false", "use b;use a;"),
+        format("reorder_imports = false", "use b;use a;\n"),
         "use b;\nuse a;\n"
     );
     assert_eq!(
@@ -80,7 +83,7 @@ fn stable_options() {
     assert_eq!(
         format(
             "use_field_init_shorthand = true\nuse_try_shorthand = true",
-            "fn f(){S{a:a};try!(b)}"
+            "fn f(){S{a:a};try!(b)}\n"
         ),
         "fn f() {\n    S { a };\n    b?\n}\n"
     );
