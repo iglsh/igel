@@ -51,7 +51,7 @@ jobs:
             compiler_version=$(cargo metadata --locked --no-deps --format-version 1 |
               jq -r '.packages[] | select(.name == "igel-urc") | .version')
             bash ../.release-workflow/.github/scripts/publish-crates.sh "$compiler_version" \
-              urc-span urc-syntax urc-resolve urc-hir urc-ty urc-mir hyprlift urc-codegen igel-urc
+              urc-span urc-syntax urc-resolve urc-hir urc-ty urc-mir urc-lint hyprlift urc-codegen igel-urc
           )
           for dependency in hyprlnk hyprcross; do
             for attempt in {1..120}; do
