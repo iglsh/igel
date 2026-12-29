@@ -22,7 +22,11 @@ pub fn lint(mut args: LintArgs) -> Result<()> {
         return Ok(());
     }
     let common = &mut args.build.common;
-    if common.compiler.as_deref().is_some_and(|compiler| compiler != "urc") {
+    if common
+        .compiler
+        .as_deref()
+        .is_some_and(|compiler| compiler != "urc")
+    {
         bail!("`igl lint` works with the urc compiler only; `igl clippy` runs clippy with rustc");
     }
     common.compiler = Some("urc".into());
@@ -48,7 +52,12 @@ fn add_linter(plan: &mut Plan, flags: &[String]) {
         .map(|node| node.id)
         .collect();
     for id in others {
-        plan.graph.node_mut(id).unit.ext.rustflags.push("--urc-interface-only".into());
+        plan.graph
+            .node_mut(id)
+            .unit
+            .ext
+            .rustflags
+            .push("--urc-interface-only".into());
     }
     for id in ids {
         let unit = &mut plan.graph.node_mut(id).unit;
@@ -88,9 +97,14 @@ fn explain(name: &str) -> Result<()> {
 }
 
 fn list() {
-    let groups = Group::CLIPPY.into_iter().chain([Group::RustcDeny, Group::RustcWarn, Group::RustcAllow]);
+    let groups =
+        Group::CLIPPY
+            .into_iter()
+            .chain([Group::RustcDeny, Group::RustcWarn, Group::RustcAllow]);
     for (index, group) in groups.enumerate() {
-        let lints: Vec<LintId> = LintId::all().filter(|id| id.lint().group == group).collect();
+        let lints: Vec<LintId> = LintId::all()
+            .filter(|id| id.lint().group == group)
+            .collect();
         let supported = lints.iter().filter(|id| id.lint().supported);
         let title = match group.is_clippy() {
             true => format!("clippy::{}", group.name()),
@@ -109,4 +123,3 @@ fn list() {
         supported.for_each(|id| ui::out(format!("  {}", id.full_name())));
     }
 }
-

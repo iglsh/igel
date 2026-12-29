@@ -127,7 +127,12 @@ pub fn clippy(args: crate::args::ClippyArgs) -> Result<()> {
     }
     if args.fix {
         let flags = |plan: &mut Plan| add_flags(plan, &args.args, |n| n.unit.ext.member);
-        return fix_loop(&args.build, &flags, &crate::args::VcsArgs::default(), "clippy");
+        return fix_loop(
+            &args.build,
+            &flags,
+            &crate::args::VcsArgs::default(),
+            "clippy",
+        );
     }
     build_with(args.build, Mode::Check, |plan| {
         add_flags(plan, &args.args, |n| n.unit.ext.member);

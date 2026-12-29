@@ -121,7 +121,9 @@ impl Fixes {
         if !unproven.is_empty()
             && let Some(broken) = broken_files(diagnostics, base)
         {
-            let is_known = unproven.iter().any(|changed| broken.contains(&changed.file));
+            let is_known = unproven
+                .iter()
+                .any(|changed| broken.contains(&changed.file));
             for changed in unproven {
                 if !is_known || broken.contains(&changed.file) {
                     self.take_back(changed)?;
@@ -180,7 +182,8 @@ impl Fixes {
             {
                 continue;
             }
-            let replaced = |e: &Edit| Some((before.get(e.start..e.end)?.to_owned(), e.text.clone()));
+            let replaced =
+                |e: &Edit| Some((before.get(e.start..e.end)?.to_owned(), e.text.clone()));
             let Some(change) = solution.iter().map(replaced).collect::<Option<Change>>() else {
                 bail!(
                     "a suggestion for {} does not fall on characters",
