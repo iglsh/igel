@@ -2449,7 +2449,8 @@ fn fmt_check_shows_a_diff_and_fails() {
     let out = p.igl(&["fmt", "--check"]);
     let shown = text(&out);
     assert!(!out.status.success(), "{shown}");
-    assert!(shown.contains("Diff in src/lib.rs:1:"), "{shown}");
+    let place = format!("Diff in {}:1:", native("src/lib.rs"));
+    assert!(shown.contains(&place), "{shown}");
     assert!(
         shown.contains("-fn  f( ){let x=1;}\n+fn f() {\n+    let x = 1;"),
         "{shown}"
@@ -2520,8 +2521,9 @@ fn fmt_leaves_what_it_cannot_format_and_says_so() {
     let shown = text(&out);
     assert!(!out.status.success(), "{shown}");
     assert!(shown.contains("wrap_comments"), "{shown}");
-    assert!(shown.contains("src/a.rs:2: left as it is"), "{shown}");
-    assert!(shown.contains("src/broken.rs:1:8"), "{shown}");
+    for place in ["src/a.rs:2: left as it is", "src/broken.rs:1:8"] {
+        assert!(shown.contains(&native(place)), "{shown}");
+    }
     assert_eq!(p.read("src/a.rs"), "fn a() {}\nenum E { pub  A }\n");
     assert_eq!(p.read("src/broken.rs"), "fn  f( {\n");
 }

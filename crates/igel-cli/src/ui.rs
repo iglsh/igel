@@ -368,11 +368,22 @@ impl Drop for Activity {
 }
 
 pub fn rel(path: &std::path::Path) -> String {
-    std::env::current_dir()
-        .ok()
-        .and_then(|cwd| path.strip_prefix(cwd).ok().map(|p| p.display().to_string()))
-        .filter(|p| !p.is_empty())
-        .unwrap_or_else(|| path.display().to_string())
+    match std::env::current_dir() {
+        Ok(cwd) => rel_to(path, &cwd),
+        Err(_) => path.display().to_string(),
+    }
+}
+
+/// The directory may have another name than in a resolved path: a short one on Windows
+/// (`RUNNER~1`), or one through a link.
+fn rel_to(path: &std::path::Path, cwd: &std::path::Path) -> String {
+    let below = |dir: &std::path::Path| path.strip_prefix(dir).ok().map(|p| p.to_path_buf());
+    below(cwd)
+        .or_else(|| below(&igel_common::fsutil::canonicalize(cwd).ok()?))
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| path.to_path_buf())
+        .display()
+        .to_string()
 }
 
 pub fn secs(d: Duration) -> String {
@@ -532,4 +543,21 @@ pub fn plural(n: usize, what: &str) -> String {
 
 pub fn stdout_is_term() -> bool {
     io::stdout().is_terminal()
+}
+
+#[cfg(test)]
+mod tests {
+    #[cfg(unix)]
+    #[test]
+    fn paths_are_relative_to_a_directory_by_any_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().canonicalize().unwrap().join("real");
+        let link = dir.path().join("link");
+        std::fs::create_dir(&real).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let file = real.join("src/lib.rs");
+        assert_eq!(super::rel_to(&file, &real), "src/lib.rs");
+        assert_eq!(super::rel_to(&file, &link), "src/lib.rs");
+        assert_eq!(super::rel_to(&real, &real), real.display().to_string());
+    }
 }
