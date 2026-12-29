@@ -33,6 +33,7 @@ pub(crate) fn lex_until_error(src: Rc<str>, edition: Edition) -> (TokenBuf, Opti
     };
     let (mut tokens, mut closing) = empty_tokens(src.len());
     let mut open: Vec<usize> = Vec::new();
+    let mut pairs = Vec::with_capacity(src.len() / 32);
     let start = if u32::try_from(src.len()).is_err() {
         Err(SyntaxError::new("the file is too large", Span::default()))
     } else {
@@ -57,7 +58,7 @@ pub(crate) fn lex_until_error(src: Rc<str>, edition: Edition) -> (TokenBuf, Opti
             TokenKind::CloseParen | TokenKind::CloseBrace | TokenKind::CloseBracket => {
                 match open.pop() {
                     Some(i) if tokens_delim(&tokens, i) == token.kind.close_delim() => {
-                        closing[i] = tokens.len() as u32;
+                        pairs.push((i, tokens.len() as u32));
                     }
                     _ => {
                         let e = SyntaxError::new("unexpected closing delimiter", token.span);
@@ -68,11 +69,14 @@ pub(crate) fn lex_until_error(src: Rc<str>, edition: Edition) -> (TokenBuf, Opti
             _ => {}
         }
         tokens.push(token);
-        closing.push(0);
         if matches!(token.kind, TokenKind::Eof) {
             break;
         }
         next = lexer.next_token();
+    }
+    closing.resize(tokens.len(), 0);
+    for (open, close) in pairs {
+        closing[open] = close;
     }
     if let Some(i) = open.pop() {
         let span = tokens[i].span;
@@ -253,9 +257,7 @@ impl Lexer<'_> {
 
     #[inline]
     fn next_token(&mut self) -> PResult<Token> {
-        while let Some(b' ' | b'\n') = self.bytes.get(self.pos) {
-            self.pos += 1;
-        }
+        self.skip_spaces();
         if let Some(b'/' | b'\t'..=b'\r' | 0x80..) = self.bytes.get(self.pos) {
             match trivia_len(&self.src[self.pos..]) {
                 Some(n) => self.pos += n,
@@ -265,6 +267,22 @@ impl Lexer<'_> {
         let start = self.pos;
         let kind = self.token_kind()?;
         Ok(Token::new(kind, self.span_from(start)))
+    }
+
+    /// Mostly the one space between two tokens, or a newline and the indentation.
+    #[inline]
+    fn skip_spaces(&mut self) {
+        const SPACES: u64 = u64::from_le_bytes([b' '; 8]);
+        while let Some(b' ' | b'\n') = self.bytes.get(self.pos) {
+            self.pos += 1;
+            while let Some(next) = self.bytes[self.pos..].first_chunk::<8>() {
+                let other = u64::from_le_bytes(*next) ^ SPACES;
+                self.pos += other.trailing_zeros() as usize / 8;
+                if other != 0 {
+                    break;
+                }
+            }
+        }
     }
 
     fn token_kind(&mut self) -> PResult<TokenKind> {

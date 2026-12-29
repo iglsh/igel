@@ -1112,38 +1112,25 @@ fn light_rewrite_comment(
     config: &Config,
     is_doc_comment: bool,
 ) -> String {
-    orig.lines()
-        .map(|l| {
-            // This is basically just l.trim(), but in the case that a line starts
-            // with `*` we want to leave one space before it, so it aligns with the
-            // `*` in `/*`.
-            let first_non_whitespace = l.find(|c| !char::is_whitespace(c));
-            let left_trimmed = if let Some(fnw) = first_non_whitespace {
-                // Without indentation rustfmt 1.9 leaves a `*` at the start of the line. With it,
-                // it only gets there when run twice.
-                if l.as_bytes()[fnw] == b'*' && (fnw > 0 || offset.width() > 0) {
-                    Cow::Owned(format!(" {}", &l[fnw..]))
-                } else {
-                    Cow::Borrowed(&l[fnw..])
-                }
-            } else {
-                Cow::Borrowed("")
-            };
-
-            // Preserve markdown's double-space line break syntax in doc comment.
-            match left_trimmed {
-                Cow::Borrowed(left_trimmed) => Cow::Borrowed(trim_end_unless_two_whitespaces(
-                    left_trimmed,
-                    is_doc_comment,
-                )),
-                Cow::Owned(left_trimmed) => {
-                    let trimmed = trim_end_unless_two_whitespaces(&left_trimmed, is_doc_comment);
-                    Cow::Owned(trimmed.to_string())
-                }
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(&format!("\n{}", offset.to_string(config)))
+    let line_break = offset.to_string_with_newline(config);
+    let mut result = String::with_capacity(orig.len() + orig.len() / 8);
+    for (i, line) in orig.lines().enumerate() {
+        if i > 0 {
+            result.push_str(&line_break);
+        }
+        // This is basically just line.trim(), but in the case that a line starts
+        // with `*` we want to leave one space before it, so it aligns with the
+        // `*` in `/*`.
+        let trimmed = line.trim_start();
+        // Without indentation rustfmt 1.9 leaves a `*` at the start of the line. With it,
+        // it only gets there when run twice.
+        if trimmed.starts_with('*') && (trimmed.len() < line.len() || offset.width() > 0) {
+            result.push(' ');
+        }
+        // Preserve markdown's double-space line break syntax in doc comment.
+        result.push_str(trim_end_unless_two_whitespaces(trimmed, is_doc_comment));
+    }
+    result
 }
 
 /// Trims comment characters and possibly a single space from the left of a string.
