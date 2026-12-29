@@ -8,22 +8,136 @@ Igel uses `YEAR.MINOR.PATCH` for stable versions. Release candidates append
 
 ## [Unreleased]
 
-- `igl fmt` formats Rust itself, in rustfmt's default style and with the stable options of
-  `rustfmt.toml`. It takes files and stdin (`-`), shows a diff with `--check`, and leaves alone
-  whatever it could not format without losing something. `--rustfmt`, or arguments for rustfmt,
-  use rustfmt as before. It needs a third to a seventh of rustfmt's CPU time, and formats
-  files in parallel.
+## [2027.1.0-rc.4] - 2026-12-29
+
+Igel formats and lints Rust itself now, and its compiler URC has grown from a compiler for
+selected programs into one that compiles the sources of rustc and Bun and the 280 most used
+crates without errors. rustc remains the default compiler; URC is still experimental (`--compiler urc`).
+
+### Added
+
+#### Formatter
+
+- `igl fmt` formats Rust itself: in rustfmt's default style, for all editions, without rustfmt
+  being installed. It follows rustfmt's own tests and the stable options of `rustfmt.toml`
+  and `.rustfmt.toml`, `#[rustfmt::skip]` included. Options that need a nightly rustfmt are
+  ignored with a warning.
+- It takes files with their modules (`igl fmt src/lib.rs`) and stdin (`-`, with
+  `--stdin-filepath` for editors), and `--edition`. `--check` shows a diff.
+- Code and comments are compared with the original before a file is written. An item whose layout
+  would lose something stays as it is, with a warning that names its line. A file that can't be
+  parsed is reported and left alone.
+- It repeats a layout until it is stable, and keeps `\r\n` line endings.
+- It formats files in parallel and is 16 to 23 times as fast as rustfmt on large projects (Igel's
+  own crates, rustc's `compiler/`), and about 4 times on single files.
+- `--rustfmt`, or arguments for rustfmt after `--`, use rustfmt as before.
+
+#### Linter
+
 - `igl lint` checks a workspace with Igel's own linter, a part of URC. It has 578 of clippy's and
-  rustc's lints under their names, reads `[lints]`, attributes and `clippy.toml`, and `--fix`
-  applies what it suggests. `igl clippy` still runs clippy.
-- URC unwinds panics, has native thread-locals and builds against the toolchain's own std and
-  libtest by default.
-- URC checks borrows and lifetimes through calls, closures and destructors.
-- Fix fresh test programs occasionally being killed at launch on macOS while Igel stored them.
-- Fix a copy of a package reusing the original's artifacts although they have its directory in them
+  rustc's lints, under their names, in their groups and with their default levels.
+- It reads `[lints]`, attributes, `clippy.toml`, the package's `rust-version` and flags such as
+  `-- -D warnings`. `--list` shows all lints, `--explain` what one is about, and
+  `--message-format json` gives rustc's JSON for editors.
+- `igl lint --fix` applies the suggestions and takes back those that don't compile.
+- Results are cached per package. Of packages from registries and Git, only the interface is made.
+- It reported nothing on 58 real crates that clippy didn't. `igl clippy` still runs clippy.
+  [Lints](docs/lints.md) lists the coverage and the known differences.
+
+#### URC: language and library
+
+- Panics unwind on macOS arm64: `catch_unwind`, drops while unwinding, panics across threads,
+  `should_panic`, payloads and hooks, `#[track_caller]` locations, function names in backtraces,
+  and `panic=abort` with a process for each test.
+- Programs are compiled against the toolchain's own std and libtest by default, not the small
+  library that comes with URC (`URC_BUNDLED_STD=1` still uses that). The bundled one gained panic
+  hooks and payloads, names of threads and reusable `PathBuf` allocations.
+- Native thread-locals, inline assembly, 128-bit saturating arithmetic, funnel shifts, carryless
+  multiplication, CRC and SHA-1 instructions, stack probes for large frames, C functions with
+  small structs in registers, raw addresses of statics, and safe foreign functions and statics.
+- The 3,680 stable functions of `core::arch::aarch64`, with vectors in NEON registers.
+- Async closures, generators, trait async functions with a future for each implementation, default
+  field values, inherent associated types, trait aliases, `impl Trait` in the bounds of generic
+  parameters, enum arguments of const generics, and `derive` rules of declarative macros.
+- Closures capture places rather than whole variables. Structs, enums and futures are laid out like
+  rustc's, and temporaries, scopes, arrays, arguments and futures are dropped in its order.
+- Constants are evaluated by an interpreter for MIR: loops, slices, layouts, `const` calls in types,
+  and transmutes checked by layout.
+- Debug builds check for undefined behavior where rustc's do.
+- Build scripts and procedural macros are compiled with URC as well, and the macros run in the
+  compiler (`IGEL_URC_HOST=rustc` uses rustc for them, as older toolchains do by themselves).
+- Rust dylibs, `rustc -` (source from stdin), argument files, `--print` of the target's features and
+  the host, the toolchain's version, and unstable features refused on stable (`E0554`, `E0658`).
+
+#### URC: checks
+
+- Borrows, moves, initialization and mutability, with lifetimes followed through calls, closures,
+  fields, `impl Trait` and destructors, and those written in signatures and bodies.
+- Matches are checked for missing cases, impls against their traits and against each other, and
+  bounds, declarations of types, signatures, casts, `main` and calls in constants for validity.
+- Constants that panic, overflow or aren't a value of their type, arithmetic that always overflows,
+  and types, layouts, traits and macros that never end are errors.
+- Of rustc's own UI tests, 7,995 of the 8,003 that have to pass do. Of the 12,824 programs that
+  rustc refuses, URC refuses 8,604. It still accepts about 4,180, so check with
+  `igl check --compiler rustc` before a release. The [roadmap](urc/ROADMAP.md) says what is open.
+
+#### Tests of URC against rustc
+
+- 268 crates of rustc 1.98.1, 231 crates of Bun and the 280 most used crates compile without errors.
+  The rustc that URC built runs, and checks all of `core`.
+- The test suites of 105 crates (26,319 tests), serde_json, regex, hyper and rayon among them, have
+  the same results as with rustc, as do 4,354 of the 4,392 examples in std's documentation.
+- New tools prepare newer std sources (1.101 beta and 1.102 nightly) and run upstream std's tests.
+  CI runs these tests too, with standalone programs.
+
+### Changed
+
+- URC is faster than rustc at small programs and clean builds: hello world takes 32 ms rather than
+  64, and a clean build of an application with 48 crates 3.1 s rather than 5.0. `check` (0.18 and
+  0.20 s) and a rebuild after an edit (0.43 and 0.44 s) are about even. Measured on an Apple M5.
+  The first edits are slower, until there is an image of the dependencies.
+- On macOS, URC starts from memory images of the compiled std and of a crate's dependencies. They
+  are made in the background and removed when unused. `URC_IMAGE=off` does without.
+- URC links directly, shares compiled functions between the programs of a workspace, compiles
+  functions, statics and drop glue in parallel, and remembers the answers of its trait solver.
+- URC generates better code: an optimizer that inlines, forwards values and memory, selects values
+  without branches, rotates loops and follows ranges, with scalars and vectors kept in registers
+  on arm64. Optimized programs still take 1 to 3.5 times as long as LLVM's, and more where
+  LLVM vectorizes a loop.
+- URC uses idle cores by default: `build.frontend-threads` is `auto` for it unless it is set.
+- `igl test --no-fail-fast` goes on building after a failure, and URC retries crates that failed
+  together one by one.
+- `igl fix` and `igl clippy --fix` go on until there are no suggestions left, not just four times,
+  and take back those that broke the code.
+- A shared store that reached its size limit is cleaned up in the background, not at the end of
+  every build.
+- hyprlnk refuses objects with a personality routine of their own in `__compact_unwind`, which it
+  doesn't support. hyprlnk and Hyprcross have newer dependencies, and the embedded Hyprcross uses
+  a portable LZMA decoder.
+- `igel-fmt` and `urc-lint` are new crates, published with the others.
+
+### Fixed
+
+- Fresh test programs were occasionally killed at launch on macOS while Igel stored them.
+- A copy of a package reused the original's artifacts although they have its directory in them
   (`env!("CARGO_MANIFEST_DIR")`).
-- Clean up a shared store that reached its size limit in the background, not at the end of every
-  build.
+- With resolver 1, packages that build scripts and procedural macros use are built for the host
+  separately from those of the program.
+- Packages with only tests, examples or benchmarks are accepted.
+- Path dependencies inside a workspace count as its members without being listed, and inherit from
+  `[workspace.package]`.
+- The old key `proc_macro = true` in `[lib]` is recognized.
+- Crates compiled with URC see the variables that their build scripts set (`cargo::rustc-env`).
+- URC resolves names, macros and their hygiene, editions, globs, re-exports and visibility like
+  rustc, and accepts byte order marks and `\r\n` everywhere.
+- URC infers types and finds methods like rustc in many more cases, among them operators on
+  references, projections, opaque types, closures, smart pointers, coercions and never types.
+- URC takes included files and what procedural macros return in the right edition, gives attributes
+  of a macro statement to the whole statement, and reports unknown types as `E0425`.
+- URC compiles the std of Windows targets, loads procedural macros on Windows and keeps its cache
+  under `%LOCALAPPDATA%` there. Programs it builds for Windows and Linux haven't been tested yet.
+- Igel builds with Rust 1.89 again, and without warnings from the clippy of Rust 1.101.
+- CI installs std's source for the tests that need it, and prepares the upstream std again.
 
 ## [2027.1.0-rc.3] - 2026-12-13
 
