@@ -11,7 +11,8 @@ Igel uses `YEAR.MINOR.PATCH` for stable versions. Release candidates append
 - `igl fmt` formats Rust itself, in rustfmt's default style and with the stable options of
   `rustfmt.toml`. It takes files and stdin (`-`), shows a diff with `--check`, and leaves alone
   whatever it could not format without losing something. `--rustfmt`, or arguments for rustfmt,
-  use rustfmt as before.
+  use rustfmt as before. It needs a third to a seventh of rustfmt's CPU time, and formats
+  files in parallel.
 - URC unwinds panics, has native thread-locals and builds against the toolchain's own std and
   libtest by default.
 - URC checks borrows and lifetimes through calls, closures and destructors.
