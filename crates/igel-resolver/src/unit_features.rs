@@ -41,6 +41,9 @@ pub struct FeatureOptions<'a> {
 
 pub type UnitRef = (usize, bool);
 
+/// Who uses whom, and by which dependency.
+type UnitEdges = BTreeSet<(UnitRef, UnitRef, usize)>;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Edge {
     pub from: UnitRef,
@@ -205,12 +208,9 @@ fn split_host(
     pkgs: &[PackageView],
     roots: &BTreeSet<usize>,
     unified: BTreeMap<UnitRef, Vec<String>>,
-    unified_edges: &BTreeSet<(UnitRef, UnitRef, usize)>,
+    unified_edges: &UnitEdges,
     opts: &FeatureOptions<'_>,
-) -> (
-    BTreeMap<UnitRef, Vec<String>>,
-    BTreeSet<(UnitRef, UnitRef, usize)>,
-) {
+) -> (BTreeMap<UnitRef, Vec<String>>, UnitEdges) {
     let mut features = BTreeMap::new();
     let mut edges = BTreeSet::new();
     let mut queue: VecDeque<UnitRef> = roots.iter().map(|&root| (root, false)).collect();

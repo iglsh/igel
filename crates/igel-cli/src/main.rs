@@ -50,7 +50,7 @@ fn run_urc(args: impl IntoIterator<Item = OsString>) -> ! {
     urc::enable_images();
     // hyprlnk's Mach-O side works inside another program; its ELF side may fork.
     #[cfg(target_os = "macos")]
-    urc::embed_linker(|args| hyprlnk::main_with_args(args));
+    urc::embed_linker(hyprlnk::main_with_args);
     std::process::exit(urc::main_with_args(args))
 }
 

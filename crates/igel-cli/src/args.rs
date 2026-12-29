@@ -1360,119 +1360,6 @@ pub struct SelfUninstallArgs {
     pub yes: bool,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use clap::CommandFactory;
-
-    #[test]
-    fn cli_definition_is_valid() {
-        Cli::command().debug_assert();
-    }
-
-    #[test]
-    fn cargo_style_flags_parse() {
-        let cli = Cli::try_parse_from([
-            "igl",
-            "build",
-            "--release",
-            "-p",
-            "a",
-            "-p",
-            "b",
-            "-F",
-            "x,y",
-            "--bin",
-            "tool",
-            "-j",
-            "4",
-            "--manifest-path",
-            "x/Cargo.toml",
-        ])
-        .unwrap();
-        let Commands::Build(b) = cli.command else {
-            panic!()
-        };
-        assert!(b.common.release);
-        assert_eq!(b.common.package, ["a", "b"]);
-        assert_eq!(b.common.jobs, Some(4));
-        assert_eq!(b.targets.bin, ["tool"]);
-    }
-
-    #[test]
-    fn test_args_after_double_dash_go_to_the_binary() {
-        let cli =
-            Cli::try_parse_from(["igl", "test", "my_filter", "--", "--nocapture", "--ignored"])
-                .unwrap();
-        let Commands::Test(t) = cli.command else {
-            panic!()
-        };
-        assert_eq!(t.filter.as_deref(), Some("my_filter"));
-        assert_eq!(t.test_args, ["--nocapture", "--ignored"]);
-    }
-
-    #[test]
-    fn rebuild_all_accepts_optional_bool() {
-        let on = Cli::try_parse_from(["igl", "build", "--rebuild-all"]).unwrap();
-        let off = Cli::try_parse_from(["igl", "build", "--rebuild-all=false"]).unwrap();
-        let unset = Cli::try_parse_from(["igl", "build"]).unwrap();
-        let get = |c: Cli| match c.command {
-            Commands::Build(b) => b.common.rebuild_all,
-            _ => unreachable!(),
-        };
-        assert_eq!(get(on), Some(true));
-        assert_eq!(get(off), Some(false));
-        assert_eq!(get(unset), None);
-    }
-
-    #[test]
-    fn short_aliases() {
-        for alias in ["b", "c", "t", "r"] {
-            assert!(Cli::try_parse_from(["igl", alias]).is_ok(), "{alias}");
-        }
-    }
-
-    #[test]
-    fn self_commands_parse() {
-        let cli = Cli::try_parse_from(["igl", "self", "update"]).unwrap();
-        assert!(matches!(
-            cli.command,
-            Commands::Self_(SelfCommands::Update(_))
-        ));
-
-        let cli = Cli::try_parse_from(["igl", "self", "update", "--check"]).unwrap();
-        if let Commands::Self_(SelfCommands::Update(args)) = cli.command {
-            assert!(args.check);
-        } else {
-            panic!();
-        }
-
-        let cli =
-            Cli::try_parse_from(["igl", "self", "update", "-v", "v0.2.0", "--force"]).unwrap();
-        if let Commands::Self_(SelfCommands::Update(args)) = cli.command {
-            assert_eq!(args.version.as_deref(), Some("v0.2.0"));
-            assert!(args.force);
-        } else {
-            panic!();
-        }
-
-        let cli = Cli::try_parse_from(["igl", "self-update", "--check"]).unwrap();
-        if let Commands::SelfUpdate(args) = cli.command {
-            assert!(args.check);
-        } else {
-            panic!();
-        }
-
-        let cli = Cli::try_parse_from(["igl", "self", "uninstall", "--purge", "-y"]).unwrap();
-        if let Commands::Self_(SelfCommands::Uninstall(args)) = cli.command {
-            assert!(args.purge);
-            assert!(args.yes);
-        } else {
-            panic!();
-        }
-    }
-}
-
 #[derive(Args, Debug, Clone)]
 pub struct WatchArgs {
     /// A `igl` command to run on every change, e.g. `-x check -x "test --lib"`
@@ -1683,4 +1570,117 @@ pub struct PkgidArgs {
     pub spec: Option<String>,
     #[arg(short = 'p', long = "package")]
     pub package: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::CommandFactory;
+
+    #[test]
+    fn cli_definition_is_valid() {
+        Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn cargo_style_flags_parse() {
+        let cli = Cli::try_parse_from([
+            "igl",
+            "build",
+            "--release",
+            "-p",
+            "a",
+            "-p",
+            "b",
+            "-F",
+            "x,y",
+            "--bin",
+            "tool",
+            "-j",
+            "4",
+            "--manifest-path",
+            "x/Cargo.toml",
+        ])
+        .unwrap();
+        let Commands::Build(b) = cli.command else {
+            panic!()
+        };
+        assert!(b.common.release);
+        assert_eq!(b.common.package, ["a", "b"]);
+        assert_eq!(b.common.jobs, Some(4));
+        assert_eq!(b.targets.bin, ["tool"]);
+    }
+
+    #[test]
+    fn test_args_after_double_dash_go_to_the_binary() {
+        let cli =
+            Cli::try_parse_from(["igl", "test", "my_filter", "--", "--nocapture", "--ignored"])
+                .unwrap();
+        let Commands::Test(t) = cli.command else {
+            panic!()
+        };
+        assert_eq!(t.filter.as_deref(), Some("my_filter"));
+        assert_eq!(t.test_args, ["--nocapture", "--ignored"]);
+    }
+
+    #[test]
+    fn rebuild_all_accepts_optional_bool() {
+        let on = Cli::try_parse_from(["igl", "build", "--rebuild-all"]).unwrap();
+        let off = Cli::try_parse_from(["igl", "build", "--rebuild-all=false"]).unwrap();
+        let unset = Cli::try_parse_from(["igl", "build"]).unwrap();
+        let get = |c: Cli| match c.command {
+            Commands::Build(b) => b.common.rebuild_all,
+            _ => unreachable!(),
+        };
+        assert_eq!(get(on), Some(true));
+        assert_eq!(get(off), Some(false));
+        assert_eq!(get(unset), None);
+    }
+
+    #[test]
+    fn short_aliases() {
+        for alias in ["b", "c", "t", "r"] {
+            assert!(Cli::try_parse_from(["igl", alias]).is_ok(), "{alias}");
+        }
+    }
+
+    #[test]
+    fn self_commands_parse() {
+        let cli = Cli::try_parse_from(["igl", "self", "update"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Commands::Self_(SelfCommands::Update(_))
+        ));
+
+        let cli = Cli::try_parse_from(["igl", "self", "update", "--check"]).unwrap();
+        if let Commands::Self_(SelfCommands::Update(args)) = cli.command {
+            assert!(args.check);
+        } else {
+            panic!();
+        }
+
+        let cli =
+            Cli::try_parse_from(["igl", "self", "update", "-v", "v0.2.0", "--force"]).unwrap();
+        if let Commands::Self_(SelfCommands::Update(args)) = cli.command {
+            assert_eq!(args.version.as_deref(), Some("v0.2.0"));
+            assert!(args.force);
+        } else {
+            panic!();
+        }
+
+        let cli = Cli::try_parse_from(["igl", "self-update", "--check"]).unwrap();
+        if let Commands::SelfUpdate(args) = cli.command {
+            assert!(args.check);
+        } else {
+            panic!();
+        }
+
+        let cli = Cli::try_parse_from(["igl", "self", "uninstall", "--purge", "-y"]).unwrap();
+        if let Commands::Self_(SelfCommands::Uninstall(args)) = cli.command {
+            assert!(args.purge);
+            assert!(args.yes);
+        } else {
+            panic!();
+        }
+    }
 }

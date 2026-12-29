@@ -305,7 +305,7 @@ pub struct BuildExecutor {
 
 /// What came of building a graph.
 enum Attempt {
-    Done(BuildResult),
+    Done(Box<BuildResult>),
     /// Crates that were to be compiled together weren't, and something else may have failed too.
     Separately {
         reported: HashSet<NodeId>,
@@ -429,7 +429,7 @@ impl BuildExecutor {
             result => result,
         };
         let result = result.map(|attempt| match attempt {
-            Attempt::Done(result) => result,
+            Attempt::Done(result) => *result,
             Attempt::Separately { .. } => unreachable!("nothing was compiled together"),
         });
         if result.is_err() {
@@ -1463,7 +1463,7 @@ impl BuildExecutor {
             failed: failed.len(),
         });
 
-        Ok(Attempt::Done(BuildResult {
+        Ok(Attempt::Done(Box::new(BuildResult {
             success,
             compiled,
             cached,
@@ -1474,7 +1474,7 @@ impl BuildExecutor {
             build_script_outputs,
             schedule,
             memory_held,
-        }))
+        })))
     }
 
     #[allow(clippy::too_many_arguments)]
