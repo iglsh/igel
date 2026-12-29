@@ -8,6 +8,7 @@ mod cmd_explain;
 mod cmd_fmt;
 mod cmd_graph;
 mod cmd_install;
+mod cmd_lint;
 mod cmd_misc;
 mod cmd_publish;
 mod cmd_sbom;
@@ -138,6 +139,7 @@ fn main() {
         Commands::Run(a) => cmd_build::run(a),
         Commands::Fmt(a) => cmd_fmt::fmt(a),
         Commands::Clippy(a) => cmd_build::clippy(a),
+        Commands::Lint(a) => cmd_lint::lint(a),
         Commands::Doc(a) => cmd_build::doc(a),
         Commands::Rustc(a) => cmd_build::rustc(a),
         Commands::Rustdoc(a) => cmd_build::rustdoc(a),

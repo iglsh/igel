@@ -23,9 +23,12 @@ igl test --cached                 # Re-use passing test results when inputs are 
 igl test --failed                 # Run only previously failed tests
 igl test --retries 2 --junit report.xml # Flaky-test retries with JUnit XML export
 igl bench                         # Run benchmarks across the workspace
-igl clippy -- -D warnings         # Lint the workspace's packages
 igl fmt                           # Format the workspace with the built-in formatter
 igl fmt --check                   # Show what is not formatted, and fail if anything is
+igl lint                          # Lint the workspace with Igel's own linter
+igl lint --fix                    # Apply its suggestions, those that still compile
+igl lint --explain len_zero       # Say what a lint is about (--list shows them all)
+igl clippy -- -D warnings         # Lint the workspace's packages with clippy
 igl fix                           # Automatically apply compiler suggestions
 
 # Dependency & Workspace Management

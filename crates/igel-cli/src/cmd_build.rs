@@ -49,7 +49,7 @@ pub fn build(args: BuildArgs, mode: Mode) -> Result<()> {
     build_with(args, mode, |_| Ok(()))
 }
 
-fn build_with(
+pub fn build_with(
     args: BuildArgs,
     mode: Mode,
     adjust: impl FnOnce(&mut Plan) -> Result<()>,
@@ -126,13 +126,17 @@ pub fn clippy(args: crate::args::ClippyArgs) -> Result<()> {
         std::env::set_var("RUSTC_WORKSPACE_WRAPPER", &clippy_driver);
     }
     if args.fix {
-        return fix_loop(&args.build, &args.args, &FixVcs::default(), "clippy");
+        let flags = |plan: &mut Plan| add_flags(plan, &args.args, |n| n.unit.ext.member);
+        return fix_loop(&args.build, &flags, &crate::args::VcsArgs::default(), "clippy");
     }
     build_with(args.build, Mode::Check, |plan| {
         add_flags(plan, &args.args, |n| n.unit.ext.member);
         Ok(())
     })
 }
+
+/// After so many rounds with suggestions, suggestions undo each other.
+const ROUNDS: usize = 30;
 
 pub fn rustc(args: crate::args::RustcArgs) -> Result<()> {
     let extra = args.args.clone();
@@ -155,23 +159,18 @@ pub fn rustc(args: crate::args::RustcArgs) -> Result<()> {
     })
 }
 
-#[derive(Default)]
-pub struct FixVcs {
-    pub allow_dirty: bool,
-    pub allow_staged: bool,
-    pub allow_no_vcs: bool,
-}
-
 pub fn fix(args: crate::args::FixArgs) -> Result<()> {
-    let vcs = FixVcs {
-        allow_dirty: args.allow_dirty,
-        allow_staged: args.allow_staged,
-        allow_no_vcs: args.allow_no_vcs,
-    };
-    fix_loop(&args.build, &[], &vcs, "rustc")
+    fix_loop(&args.build, &|_| {}, &args.vcs, "rustc")
 }
 
-fn fix_loop(args: &BuildArgs, flags: &[String], vcs: &FixVcs, what: &str) -> Result<()> {
+/// Applies suggestions until there are none left. What no longer compiles with them is put back, and
+/// left alone from then on.
+pub fn fix_loop(
+    args: &BuildArgs,
+    adjust: &dyn Fn(&mut Plan),
+    vcs: &crate::args::VcsArgs,
+    what: &str,
+) -> Result<()> {
     let sess = Session::new(&args.common, "dev")?;
     crate::fix::check_vcs(
         sess.ws.root(),
@@ -181,10 +180,10 @@ fn fix_loop(args: &BuildArgs, flags: &[String], vcs: &FixVcs, what: &str) -> Res
     )?;
     sess.ws.config.ensure_dirs(sess.profile.output_dir_name())?;
     let roots: Vec<PathBuf> = sess.ws.members.iter().map(|m| m.dir.clone()).collect();
-    let mut total = 0;
-    for _ in 0..4 {
+    let mut fixes = crate::fix::Fixes::default();
+    for round in 0.. {
         let mut plan = plan_for(&sess, Mode::Check, &selection(&args.targets))?;
-        add_flags(&mut plan, flags, |n| n.unit.ext.member);
+        adjust(&mut plan);
         let diagnostics = std::cell::RefCell::new(Vec::<String>::new());
         let (result, _) = drive(&sess, &plan.graph, |event| match event {
             igel_scheduler::PipelineEvent::BuildFinished {
@@ -206,16 +205,15 @@ fn fix_loop(args: &BuildArgs, flags: &[String], vcs: &FixVcs, what: &str) -> Res
             }
             _ => {}
         })?;
-        let applied = crate::fix::apply(&diagnostics.borrow(), &roots, sess.ws.root())?;
-        total += applied;
-        if applied == 0 {
+        let more = round < ROUNDS;
+        if !fixes.round(&diagnostics.borrow(), &roots, sess.ws.root(), more)? {
             ensure_success(&result)?;
             break;
         }
     }
     ui::summary(format!(
         "applied {}",
-        ui::plural(total, &format!("{what} suggestion"))
+        ui::plural(fixes.applied(), &format!("{what} suggestion"))
     ));
     Ok(())
 }

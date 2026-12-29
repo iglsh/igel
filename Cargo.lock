@@ -1145,6 +1145,7 @@ dependencies = [
  "serde_json",
  "urc-codegen",
  "urc-hir",
+ "urc-lint",
  "urc-mir",
  "urc-resolve",
  "urc-span",
@@ -2284,6 +2285,20 @@ dependencies = [
  "urc-resolve",
  "urc-span",
  "urc-syntax",
+]
+
+[[package]]
+name = "urc-lint"
+version = "0.1.1"
+dependencies = [
+ "rayon",
+ "serde_json",
+ "urc-hir",
+ "urc-mir",
+ "urc-resolve",
+ "urc-span",
+ "urc-syntax",
+ "urc-ty",
 ]
 
 [[package]]

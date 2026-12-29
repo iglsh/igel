@@ -61,6 +61,10 @@ igel-bench run --project path/to/your/project
 - **Laser-focused failure loops**: `igl test --failed` re-runs only the tests that failed previously until everything passes green.
 - **Enterprise-ready features**: Native test timeouts, automatic retries with flaky-test detection, JUnit XML generation, cached test outputs (`--cached`: drops no-op runs from 8s to 0.26s), nextest-compatible test batching, and integrated code coverage via `igl coverage`.
 
+### Its Own Linter
+
+- **`igl lint`**: 578 of clippy's and rustc's lints, built into Igel's compiler, with the names, levels and `clippy.toml` you already use, cached per package. `igl lint --fix` applies the suggestions that still compile. See [Lints](docs/lints.md); `igl clippy` still runs clippy.
+
 ### Built for Fast Teams and Clean CI
 
 - **Global cache sharing**: Connect workstations and CI runners via shared network directories or dedicated Cairn cache servers. A developer checking out a fresh repo can restore an entire workspace in under a second.

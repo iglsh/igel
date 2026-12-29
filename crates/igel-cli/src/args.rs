@@ -80,6 +80,9 @@ pub enum Commands {
     Fmt(FmtArgs),
     /// Lint every local crate with clippy (`igl clippy -- -D warnings`)
     Clippy(ClippyArgs),
+    /// Lint every local crate with Igel's own linter (`igl lint -- -D warnings`)
+    #[command(after_help = crate::help::examples(&[("igl lint", "lint the workspace's packages"), ("igl lint --all-targets -- -D warnings", "tests and examples, too, and fail on what's found (CI)"), ("igl lint -- -W clippy::pedantic", "with clippy's pedantic lints"), ("igl lint --fix", "apply the suggested fixes"), ("igl lint --explain needless_return", "what a lint is about")]))]
+    Lint(LintArgs),
     /// Build the package's documentation
     Doc(DocArgs),
     /// Compile a package, passing extra arguments to rustc for its targets
@@ -597,6 +600,13 @@ pub struct RustcArgs {
 pub struct FixArgs {
     #[command(flatten)]
     pub build: BuildArgs,
+    #[command(flatten)]
+    pub vcs: VcsArgs,
+}
+
+/// What `--fix` may change that can't be taken back.
+#[derive(Args, Debug, Clone, Default)]
+pub struct VcsArgs {
     /// Fix even with uncommitted changes in the working directory
     #[arg(long)]
     pub allow_dirty: bool,
@@ -615,6 +625,26 @@ pub struct ClippyArgs {
     /// Apply clippy's suggested fixes to the source
     #[arg(long)]
     pub fix: bool,
+    /// Lint flags for the workspace's own crates, e.g. `-- -D warnings`
+    #[arg(last = true, value_name = "ARGS")]
+    pub args: Vec<String>,
+}
+
+#[derive(Args, Debug, Clone)]
+pub struct LintArgs {
+    #[command(flatten)]
+    pub build: BuildArgs,
+    /// Apply the suggested fixes to the source, those that still compile
+    #[arg(long)]
+    pub fix: bool,
+    #[command(flatten)]
+    pub vcs: VcsArgs,
+    /// Say what a lint is about
+    #[arg(long, value_name = "LINT")]
+    pub explain: Option<String>,
+    /// List the lints with their groups and default levels
+    #[arg(long, conflicts_with_all = ["explain", "fix"])]
+    pub list: bool,
     /// Lint flags for the workspace's own crates, e.g. `-- -D warnings`
     #[arg(last = true, value_name = "ARGS")]
     pub args: Vec<String>,
