@@ -17,12 +17,12 @@ fn hash(name: &[u8]) -> u32 {
         (product as u64) ^ (product >> 64) as u64
     };
     let mut hash = name.len() as u64 ^ 0x243f_6a88_85a3_08d3;
-    let mut chunks = name.chunks_exact(8);
-    for chunk in &mut chunks {
-        hash = mix(hash, u64::from_le_bytes(chunk.try_into().unwrap()));
+    let (chunks, rest) = name.as_chunks::<8>();
+    for chunk in chunks {
+        hash = mix(hash, u64::from_le_bytes(*chunk));
     }
     let mut last = 0;
-    for byte in chunks.remainder() {
+    for byte in rest {
         last = last << 8 | u64::from(*byte);
     }
     hash = mix(hash, last);

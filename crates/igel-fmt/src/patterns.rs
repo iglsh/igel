@@ -18,8 +18,8 @@ use crate::shape::Shape;
 use crate::source_map::SpanUtils;
 use crate::spanned::Spanned;
 use crate::types::{PathContext, rewrite_path};
-use crate::utils::{HasNewline, 
-    format_mutability, format_pinnedness_and_mutability, format_range_end, mk_sp,
+use crate::utils::{
+    HasNewline, format_mutability, format_pinnedness_and_mutability, format_range_end, mk_sp,
     mk_sp_lo_plus_one, rewrite_ident,
 };
 

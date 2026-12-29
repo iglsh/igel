@@ -12,7 +12,9 @@ use crate::rewrite::{Rewrite, RewriteContext, RewriteError, RewriteErrorExt, Rew
 use crate::shape::Shape;
 use crate::source_map::SpanUtils;
 use crate::types::rewrite_bound_params;
-use crate::utils::{HasNewline, format_coro, last_line_width, left_most_sub_expr, outer_attributes, stmt_expr};
+use crate::utils::{
+    HasNewline, format_coro, last_line_width, left_most_sub_expr, outer_attributes, stmt_expr,
+};
 
 // This module is pretty messy because of the rules around closures and blocks:
 // FIXME - the below is probably no longer true in full.
@@ -404,9 +406,7 @@ pub(crate) fn rewrite_last_closure(
                             // closure.  However, if the closure has a return type, then we must
                             // keep the blocks.
                             match rewrite_closure_expr(body, &prefix, context, shape) {
-                                Ok(single_line_body_str)
-                                    if !single_line_body_str.has_newline() =>
-                                {
+                                Ok(single_line_body_str) if !single_line_body_str.has_newline() => {
                                     single_line_body_str
                                 }
                                 _ => body_str,

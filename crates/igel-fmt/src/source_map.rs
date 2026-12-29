@@ -56,7 +56,6 @@ impl SnippetProvider {
         let next = marks.partition_point(|mark| *mark < span.lo().0);
         marks.get(next).is_some_and(|mark| mark + 1 < span.hi().0)
     }
-
 }
 
 pub(crate) trait SpanUtils {

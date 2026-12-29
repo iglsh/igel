@@ -25,8 +25,8 @@ use crate::comment::{
 use crate::config::StyleEdition;
 use crate::config::*;
 use crate::expr::{RhsAssignKind, rewrite_array, rewrite_assign_rhs};
-use crate::header::{HeaderPart, format_header};
 use crate::flat::{or_lay_out, unchanged_macro};
+use crate::header::{HeaderPart, format_header};
 use crate::lists::{ListFormatting, itemize_list, write_list};
 use crate::macro_args::{ParsedMacroArgs, parse_expr, parse_lazy_static, parse_macro_args};
 use crate::overflow;
@@ -36,9 +36,9 @@ use crate::rewrite::{
 use crate::shape::{Indent, Shape};
 use crate::source_map::SpanUtils;
 use crate::spanned::Spanned;
-use crate::utils::{HasNewline, 
-    filtered_str_fits, indent_next_line, is_empty_line, mk_sp, remove_trailing_white_spaces,
-    rewrite_ident, trim_left_preserve_layout,
+use crate::utils::{
+    HasNewline, filtered_str_fits, indent_next_line, is_empty_line, mk_sp,
+    remove_trailing_white_spaces, rewrite_ident, trim_left_preserve_layout,
 };
 use crate::visitor::FmtVisitor;
 

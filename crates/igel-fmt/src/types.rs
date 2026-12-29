@@ -21,8 +21,8 @@ use crate::rewrite::{Rewrite, RewriteContext, RewriteError, RewriteErrorExt, Rew
 use crate::shape::Shape;
 use crate::source_map::SpanUtils;
 use crate::spanned::Spanned;
-use crate::utils::{HasNewline, 
-    colon_spaces, extra_offset, first_line_width, format_extern, format_mutability,
+use crate::utils::{
+    HasNewline, colon_spaces, extra_offset, first_line_width, format_extern, format_mutability,
     last_line_extendable, last_line_width, mk_sp, rewrite_ident,
 };
 

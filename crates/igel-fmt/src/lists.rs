@@ -13,8 +13,8 @@ use crate::config::{Config, IndentStyle};
 use crate::rewrite::{ExceedsMaxWidthError, RewriteContext, RewriteError, RewriteResult};
 use crate::shape::{Indent, Shape};
 use crate::source_map::SnippetProvider;
-use crate::utils::{HasNewline, 
-    count_newlines, first_line_width, last_line_width, mk_sp, starts_with_newline,
+use crate::utils::{
+    HasNewline, count_newlines, first_line_width, last_line_width, mk_sp, starts_with_newline,
     unicode_str_width,
 };
 
@@ -616,9 +616,7 @@ pub(crate) fn extract_post_comment(
     separator: &str,
     is_last: bool,
 ) -> Option<String> {
-    if memchr(b'/', &post_snippet.as_bytes()[..comment_end]).is_none() {
-        return None;
-    }
+    memchr(b'/', &post_snippet.as_bytes()[..comment_end])?;
     let white_space: &[_] = &[' ', '\t'];
 
     // Cleanup post-comment: strip separators and whitespace.

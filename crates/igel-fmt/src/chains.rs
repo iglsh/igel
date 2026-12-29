@@ -72,9 +72,9 @@ use crate::rewrite::{
 };
 use crate::shape::Shape;
 use crate::source_map::SpanUtils;
-use crate::utils::{HasNewline, 
-    self, filtered_str_fits, first_line_width, last_line_extendable, last_line_width, mk_sp,
-    rewrite_ident, trimmed_last_line_width, wrap_str,
+use crate::utils::{
+    self, HasNewline, filtered_str_fits, first_line_width, last_line_extendable, last_line_width,
+    mk_sp, rewrite_ident, trimmed_last_line_width, wrap_str,
 };
 
 /// Provides the original input contents from the span
@@ -299,10 +299,9 @@ impl Rewrite for ChainItem<'_> {
     fn rewrite_result(&self, context: &RewriteContext<'_>, shape: Shape) -> RewriteResult {
         let shape = shape.sub_width(self.tries, self.span)?;
         let rewrite = match self.kind {
-            ChainItemKind::Parent {
-                expr,
-                parens: true,
-            } => crate::expr::rewrite_paren(context, expr, shape, expr.span)?,
+            ChainItemKind::Parent { expr, parens: true } => {
+                crate::expr::rewrite_paren(context, expr, shape, expr.span)?
+            }
             ChainItemKind::Parent {
                 expr,
                 parens: false,

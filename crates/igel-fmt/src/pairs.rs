@@ -7,8 +7,9 @@ use crate::config::*;
 use crate::rewrite::{Rewrite, RewriteContext, RewriteErrorExt, RewriteResult};
 use crate::shape::Shape;
 use crate::spanned::Spanned;
-use crate::utils::{HasNewline, 
-    first_line_width, is_single_line, last_line_width, trimmed_last_line_width, wrap_str,
+use crate::utils::{
+    HasNewline, first_line_width, is_single_line, last_line_width, trimmed_last_line_width,
+    wrap_str,
 };
 
 /// Sigils that decorate a binop pair.

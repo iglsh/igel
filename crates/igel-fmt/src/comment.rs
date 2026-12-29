@@ -12,8 +12,8 @@ use crate::config::Config;
 use crate::rewrite::{RewriteContext, RewriteErrorExt, RewriteResult};
 use crate::shape::{Indent, Shape};
 use crate::string::{StringFormat, rewrite_string};
-use crate::utils::{HasNewline, 
-    count_newlines, first_line_width, last_line_width, trim_left_preserve_layout,
+use crate::utils::{
+    HasNewline, count_newlines, first_line_width, last_line_width, trim_left_preserve_layout,
     trimmed_last_line_width, unicode_str_width,
 };
 
@@ -1943,8 +1943,8 @@ mod test {
     #[test]
     fn shortcuts_change_nothing() {
         let parts = [
-            "a", " ", "/", "/", "*", "\"", "'", "\\", "\n", "r#", "#", "(", ",", "é", ".",
-            "r", "//", "/*", "*/", "\t",
+            "a", " ", "/", "/", "*", "\"", "'", "\\", "\n", "r#", "#", "(", ",", "é", ".", "r",
+            "//", "/*", "*/", "\t",
         ];
         let mut seed = 1u32;
         let mut random = |n: usize| {

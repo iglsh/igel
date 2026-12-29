@@ -64,11 +64,7 @@ impl Parser {
         Ok(Path { segments, span })
     }
 
-    fn parse_path_segments(
-        &mut self,
-        segments: &mut Segments,
-        style: PathStyle,
-    ) -> PResult<()> {
+    fn parse_path_segments(&mut self, segments: &mut Segments, style: PathStyle) -> PResult<()> {
         loop {
             segments.push(self.parse_path_segment(style)?);
             if self.is_import_coupler() || !self.eat_path_sep() {

@@ -13,11 +13,11 @@ use crate::expr::{can_be_overflowed_expr, is_simple_expr};
 use crate::matches::can_flatten_block_around_this;
 use crate::rewrite::RewriteContext;
 use crate::shape::Indent;
+use crate::spanned::Spanned;
 use crate::syntax::ast::{
     self, Block, BlockCheckMode, CaptureBy, ClosureBinder, Expr, ExprKind, FnRetTy, ForLoopKind,
     MatchKind, Movability, StmtKind, StructRest,
 };
-use crate::spanned::Spanned;
 use crate::syntax::span::{BytePos, Span};
 use crate::utils::{is_printable_ascii, semicolon_for_stmt};
 
@@ -156,9 +156,8 @@ impl Lines<'_, '_> {
             }
             let (spaces, text) = line.split_at_checked(indent)?;
             is_spaces(spaces, indent)?;
-            let is_comment = text.starts_with(b"//")
-                && !text.last()?.is_ascii_whitespace()
-                && text.is_ascii();
+            let is_comment =
+                text.starts_with(b"//") && !text.last()?.is_ascii_whitespace() && text.is_ascii();
             if !is_comment || follows_comment {
                 return None;
             }
@@ -248,8 +247,8 @@ impl Lines<'_, '_> {
             if let Some(expr) = single_expr(block)
                 && !has_multi_line_value
             {
-                let len = (expr.span.hi() - expr.span.lo()).to_usize()
-                    + (value_end - lo).to_usize();
+                let len =
+                    (expr.span.hi() - expr.span.lo()).to_usize() + (value_end - lo).to_usize();
                 if len <= self.line.config.single_line_let_else_max_width() {
                     return None;
                 }
@@ -412,7 +411,13 @@ impl Lines<'_, '_> {
             })
         };
         let has_simple_block = |block: &Block| {
-            matches!(&block.stmts[..], [] | [ast::Stmt { kind: StmtKind::Expr(_), .. }])
+            matches!(
+                &block.stmts[..],
+                [] | [ast::Stmt {
+                    kind: StmtKind::Expr(_),
+                    ..
+                }]
+            )
         };
         let could_be = match &expr.kind {
             ExprKind::Block(block, _) => has_simple_block(block),
@@ -641,8 +646,7 @@ impl Lines<'_, '_> {
         let pat_len = (pat.hi() - pat.lo()).to_usize();
         let cond_len = (cond.span.hi() - cond.span.lo()).to_usize();
         // 4 = ` if `, 5 = ` => {`
-        let is_too_long =
-            at.indent + pat_len + 4 + cond_len + 5 > self.line.config.max_width();
+        let is_too_long = at.indent + pat_len + 4 + cond_len + 5 > self.line.config.max_width();
         if !is_too_long
             || pat_len <= self.line.config.tab_spaces()
             || single_expr(block).is_some()
@@ -737,7 +741,8 @@ impl Lines<'_, '_> {
             } else {
                 let (name, value) = (field.ident.span, field.expr.span);
                 let could_be_shorter = self.line.config.use_field_init_shorthand()
-                    && self.line.text(name.lo(), name.hi()) == self.line.text(value.lo(), value.hi());
+                    && self.line.text(name.lo(), name.hi())
+                        == self.line.text(value.lo(), value.hi());
                 if could_be_shorter {
                     return None;
                 }
@@ -789,7 +794,13 @@ impl Lines<'_, '_> {
             // Like in `args_on_lines`.
             let inner_need = self.line.indented(arg.span.hi() - arg.span.lo(), need);
             let offset = (arg.span.lo() - lo).to_usize();
-            self.fits(arg.span, need.and(inner_need), column + callee_len + offset, at, 2)?;
+            self.fits(
+                arg.span,
+                need.and(inner_need),
+                column + callee_len + offset,
+                at,
+                2,
+            )?;
         }
         (end == last.span.lo()).then_some(())?;
         let text = self.line.text(start, last.span.hi());
@@ -942,7 +953,10 @@ impl Lines<'_, '_> {
         if let Some(receiver) = receiver(last)
             && last.attrs.is_empty()
             && (!self.is_one_line(receiver.span)
-                || self.line.text(receiver.span.hi(), receiver.span.hi() + BytePos(1)) == b"\n")
+                || self
+                    .line
+                    .text(receiver.span.hi(), receiver.span.hi() + BytePos(1))
+                    == b"\n")
         {
             return self.chain_on_lines(expr, column, at, reserved);
         }
@@ -959,7 +973,10 @@ impl Lines<'_, '_> {
         let name = call.seg.ident.span;
         self.line.is(receiver.span.hi(), name.lo(), ".")?;
         let mut need = self.line.expr(receiver)?;
-        need = need.and(self.line.indented(receiver.span.hi() - receiver.span.lo(), need));
+        need = need.and(
+            self.line
+                .indented(receiver.span.hi() - receiver.span.lo(), need),
+        );
         let args_lo = match call.seg.args.as_deref() {
             Some(args) => {
                 need = need.and(self.line.generic_args(args, name.hi(), true)?);
@@ -968,7 +985,13 @@ impl Lines<'_, '_> {
             None => name.hi(),
         };
         let lo = expr.span.lo();
-        self.fits(Span::new(lo, args_lo), need, column, at, reserved + 3 * tries + 3)?;
+        self.fits(
+            Span::new(lo, args_lo),
+            need,
+            column,
+            at,
+            reserved + 3 * tries + 3,
+        )?;
         let text = self.line.text(lo, last.span.hi());
         let first_len = memchr::memchr(b'\n', text)?;
         let is_receiver_root = !matches!(

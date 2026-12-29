@@ -28,9 +28,10 @@ use crate::skip::{SkipContext, is_skip_attr};
 use crate::source_map::{SnippetProvider, SpanUtils};
 use crate::spanned::Spanned;
 use crate::stmt::Stmt;
-use crate::utils::{HasNewline, 
-    self, contains_skip, count_newlines, depr_skip_annotation, format_safety, inner_attributes,
-    last_line_width, mk_sp, ptr_vec_to_ref_vec, rewrite_ident, starts_with_newline,
+use crate::utils::{
+    self, HasNewline, contains_skip, count_newlines, depr_skip_annotation, format_safety,
+    inner_attributes, last_line_width, mk_sp, ptr_vec_to_ref_vec, rewrite_ident,
+    starts_with_newline,
 };
 
 // Kinds of layouts.

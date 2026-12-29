@@ -3,10 +3,10 @@
 use std::borrow::Cow;
 use std::cmp::{Ordering, max, min};
 
-use crate::utils::HasNewline;
 use crate::syntax::ast;
 use crate::syntax::span::{BytePos, DUMMY_SP, Span};
 use crate::syntax::symbol::Ident;
+use crate::utils::HasNewline;
 
 use crate::attr::filter_inline_attrs;
 use crate::comment::{

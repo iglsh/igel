@@ -105,12 +105,7 @@ fn compare(a: &Code<'_>, b: &Code<'_>, config: &Config) -> Result<(), Change> {
 /// miss that nothing changed.
 fn is_same_in_parts(a: &TokenBuf, b: &TokenBuf, config: &Config) -> bool {
     let mut parts = Vec::new();
-    different_parts(
-        a,
-        b,
-        (0..a.tokens.len(), 0..b.tokens.len()),
-        &mut parts,
-    );
+    different_parts(a, b, (0..a.tokens.len(), 0..b.tokens.len()), &mut parts);
     let merges_imports = config.imports_granularity() != ImportGranularity::Preserve;
     let is_same = |(in_a, in_b): &(Range<usize>, Range<usize>)| {
         // What may be dropped or added can depend on what follows.
@@ -172,7 +167,10 @@ fn part_end(tokens: &TokenBuf, start: usize, end: usize) -> usize {
         let kind = tokens.tokens[i].kind;
         let close = tokens.closing[i] as usize;
         i = if close > i { close + 1 } else { i + 1 };
-        if matches!(kind, TokenKind::Semi | TokenKind::Comma | TokenKind::OpenBrace) {
+        if matches!(
+            kind,
+            TokenKind::Semi | TokenKind::Comma | TokenKind::OpenBrace
+        ) {
             break;
         }
     }

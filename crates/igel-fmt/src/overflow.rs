@@ -24,7 +24,9 @@ use crate::shape::Shape;
 use crate::source_map::SpanUtils;
 use crate::spanned::Spanned;
 use crate::types::{SegmentParam, can_be_overflowed_type};
-use crate::utils::{HasNewline, count_newlines, extra_offset, first_line_width, last_line_width, mk_sp};
+use crate::utils::{
+    HasNewline, count_newlines, extra_offset, first_line_width, last_line_width, mk_sp,
+};
 
 /// A list of `format!`-like macros, that take a long format string and a list of arguments to
 /// format.

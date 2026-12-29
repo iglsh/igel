@@ -7,8 +7,8 @@
 pub(crate) mod lines;
 
 use crate::config::{
-    Config, FloatLiteralTrailingZero, HexLiteralCase, IndentStyle, SeparatorPlace,
-    SeparatorTactic, StyleEdition, TypeDensity,
+    Config, FloatLiteralTrailingZero, HexLiteralCase, IndentStyle, SeparatorPlace, SeparatorTactic,
+    StyleEdition, TypeDensity,
 };
 use crate::macros::MacroArg;
 use crate::rewrite::{RewriteContext, RewriteResult};
@@ -295,9 +295,7 @@ impl Line<'_, '_> {
                 self.is(start, end, limits.as_str())?;
                 Some(need)
             }
-            ExprKind::Block(block, None)
-                if matches!(block.rules, ast::BlockCheckMode::Default) =>
-            {
+            ExprKind::Block(block, None) if matches!(block.rules, ast::BlockCheckMode::Default) => {
                 self.is(lo, hi, "{}").map(|()| NO_NEED)
             }
             ExprKind::MacCall(mac) => self.macro_call(mac),
@@ -413,7 +411,10 @@ impl Line<'_, '_> {
                     return None;
                 }
                 need = self.expr(base)?;
-                rest = Some(mk_sp(BytePos(base.span.lo().0.checked_sub(2)?), base.span.hi()));
+                rest = Some(mk_sp(
+                    BytePos(base.span.lo().0.checked_sub(2)?),
+                    base.span.hi(),
+                ));
                 self.is(rest?.lo(), base.span.lo(), "..")?;
             }
         }
